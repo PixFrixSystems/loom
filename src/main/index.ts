@@ -44,16 +44,26 @@ import {
 import {
   diffForMessage,
   gitBranches,
+  gitBranchNameOk,
   gitChanges,
   gitCommit,
   gitCommitFiles,
+  gitDeleteBranch,
   gitDiff,
   gitDiscard,
+  gitFetch,
   gitLog,
+  gitMerge,
+  gitOperation,
   gitPull,
   gitPush,
+  gitRevert,
   gitStage,
+  gitStash,
+  gitStashAct,
+  gitStashes,
   gitSwitch,
+  gitUndoCommit,
   gitUnstage
 } from './git'
 import { detectProjectIcon, iconDataUrl } from './icons'
@@ -595,12 +605,22 @@ function registerIpc(): void {
   ipcMain.handle('git:stage', (_e, dir: string, abs: string[]) => gitStage(dir, abs))
   ipcMain.handle('git:unstage', (_e, dir: string, abs: string[]) => gitUnstage(dir, abs))
   ipcMain.handle('git:discard', (_e, dir: string, files: { abs: string; untracked: boolean; added: boolean }[]) => gitDiscard(dir, files))
-  ipcMain.handle('git:commit', (_e, dir: string, message: string, stageAll: boolean, only?: string[]) => gitCommit(dir, message, stageAll, only))
+  ipcMain.handle('git:commit', (_e, dir: string, message: string, stageAll: boolean, only?: string[], amend?: boolean) => gitCommit(dir, message, stageAll, only, amend === true))
+  ipcMain.handle('git:undoCommit', (_e, dir: string) => gitUndoCommit(dir))
+  ipcMain.handle('git:revert', (_e, dir: string, hash: string) => gitRevert(dir, hash))
+  ipcMain.handle('git:fetch', (_e, dir: string, quiet?: boolean) => gitFetch(dir, quiet === true))
   ipcMain.handle('git:push', (_e, dir: string) => gitPush(dir))
-  ipcMain.handle('git:pull', (_e, dir: string) => gitPull(dir))
+  ipcMain.handle('git:pull', (_e, dir: string, how?: 'ff' | 'merge' | 'rebase') => gitPull(dir, how === 'merge' || how === 'rebase' ? how : 'ff'))
+  ipcMain.handle('git:operation', (_e, dir: string, what: 'continue' | 'abort') => gitOperation(dir, what === 'abort' ? 'abort' : 'continue'))
+  ipcMain.handle('git:stashes', (_e, dir: string) => gitStashes(dir))
+  ipcMain.handle('git:stash', (_e, dir: string, message?: string) => gitStash(dir, message))
+  ipcMain.handle('git:stashAct', (_e, dir: string, ref: string, act: 'apply' | 'pop' | 'drop') => gitStashAct(dir, ref, act))
   ipcMain.handle('git:branches', (_e, dir: string) => gitBranches(dir))
-  ipcMain.handle('git:switch', (_e, dir: string, branch: string, create: boolean) => gitSwitch(dir, branch, create))
-  ipcMain.handle('git:log', (_e, dir: string) => gitLog(dir))
+  ipcMain.handle('git:branchNameOk', (_e, dir: string, name: string) => gitBranchNameOk(dir, name))
+  ipcMain.handle('git:switch', (_e, dir: string, branch: string, create: boolean, track?: boolean) => gitSwitch(dir, branch, create, track === true))
+  ipcMain.handle('git:deleteBranch', (_e, dir: string, name: string, force?: boolean) => gitDeleteBranch(dir, name, force === true))
+  ipcMain.handle('git:merge', (_e, dir: string, branch: string) => gitMerge(dir, branch))
+  ipcMain.handle('git:log', (_e, dir: string, skip?: number) => gitLog(dir, typeof skip === 'number' ? skip : 0))
   ipcMain.handle('git:commitFiles', (_e, dir: string, hash: string) => gitCommitFiles(dir, hash))
   ipcMain.handle('git:writeMessage', async (_e, dir: string, only?: string[]) => {
     const d = await diffForMessage(dir, only)

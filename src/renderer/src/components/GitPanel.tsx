@@ -1,8 +1,26 @@
-import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GitBranch, LoaderCircle, Minus, PenLine, Plus, RotateCw, Undo2, X } from 'lucide-react'
-import { useEffect, useState, type ReactNode } from 'react'
-import type { GitCommit, GitCommitFile, GitFile, GitResult, Project } from '@shared/types'
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  ExternalLink,
+  GitBranch,
+  GitMerge,
+  LoaderCircle,
+  Minus,
+  MoreHorizontal,
+  PenLine,
+  Plus,
+  RotateCw,
+  Undo2,
+  X
+} from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import type { GitChanges, GitCommit, GitCommitFile, GitFile, GitLines, GitResult, GitStash, Project } from '@shared/types'
 import { relPath, timeAgo } from '../lib/paths'
-import { useStore } from '../store'
+import { useStore, type MenuItem } from '../store'
 
 const LETTER_NAMES: Record<string, string> = {
   M: 'Changed',
@@ -18,10 +36,18 @@ const LETTER_NAMES: Record<string, string> = {
 /** The commit message you were writing, per project, kept while you look elsewhere. */
 const drafts = new Map<string, string>()
 
+/** How often the panel asks the remote what is new, while it is open and Loom has focus. */
+const FETCH_EVERY = 5 * 60_000
+
 type Side = 'staged' | 'changes'
-type Busy = null | 'commit' | 'push' | 'pull' | 'write' | 'switch' | 'files'
-/** `swap`: a message to put in the box on request (Claude's, or the one it replaced). */
-type Note = { tone: 'ok' | 'err'; text: string; detail?: string; swap?: { label: string; text: string } }
+type Busy = null | 'commit' | 'push' | 'pull' | 'fetch' | 'write' | 'switch' | 'files' | 'stash' | 'operation' | 'history'
+interface NoteAction {
+  label: string
+  primary?: boolean
+  run: () => void
+}
+/** `actions`: what to do about it, such as Merge or Rebase after a refused pull. */
+type Note = { tone: 'ok' | 'err'; text: string; detail?: string; actions?: NoteAction[] }
 
 const keyOf = (side: Side, f: GitFile): string => `${side}:${f.path}`
 
@@ -29,6 +55,19 @@ function letterOf(f: GitFile, side: Side): string {
   if (f.conflicted) return '!'
   if (f.untracked) return 'U'
   return side === 'staged' ? f.index : f.work
+}
+
+/** Lines added and removed, small, in the colours of the status letters. */
+function Lines({ lines }: { lines: GitLines | null | undefined }): ReactNode {
+  if (lines === undefined) return null
+  if (lines === null) return <span className="git-lines is-binary">binary</span>
+  if (!lines.added && !lines.removed) return null
+  return (
+    <span className="git-lines" aria-label={`${lines.added} lines added, ${lines.removed} removed`}>
+      {lines.added ? <span className="is-add">+{lines.added}</span> : null}
+      {lines.removed ? <span className="is-del">&minus;{lines.removed}</span> : null}
+    </span>
+  )
 }
 
 function FileRow({
@@ -83,14 +122,22 @@ function FileRow({
       <span className={`git-letter s-${letter === '!' ? 'x' : letter}`}>{letter}</span>
       <span className={`tree-name${letter === 'D' ? ' is-deleted' : ''}`}>{name}</span>
       <span className="tree-dir">{where}</span>
+      <Lines lines={side === 'staged' ? f.stagedLines : f.workLines} />
       <span className="git-actions" onClick={(e) => e.stopPropagation()}>
         {side === 'changes' ? (
           <>
-            <button className="icon-btn small" title="Throw away these changes" aria-label={`Throw away changes to ${name}`} onClick={onAskDiscard}>
-              <Undo2 />
-            </button>
-            <button className="icon-btn small" title="Stage" aria-label={`Stage ${name}`} onClick={onStage}>
-              <Plus />
+            {f.conflicted ? null : (
+              <button className="icon-btn small" title="Throw away these changes" aria-label={`Throw away changes to ${name}`} onClick={onAskDiscard}>
+                <Undo2 />
+              </button>
+            )}
+            <button
+              className="icon-btn small"
+              title={f.conflicted ? 'Mark as resolved (stage it)' : 'Stage'}
+              aria-label={f.conflicted ? `Mark ${name} as resolved` : `Stage ${name}`}
+              onClick={onStage}
+            >
+              {f.conflicted ? <Check /> : <Plus />}
             </button>
           </>
         ) : (
@@ -103,7 +150,149 @@ function FileRow({
   )
 }
 
-/** Uncommitted work in a project, the commit box, branches and recent history. */
+const OPERATION_NAMES = { merge: 'Merging', rebase: 'Rebasing', 'cherry-pick': 'Copying a commit', revert: 'Reverting a commit' }
+
+/** A merge or rebase that stopped half way: what it is, what is left, and the ways out. */
+function OperationBanner({
+  changes,
+  busy,
+  onContinue,
+  onAbort,
+  onAsk
+}: {
+  changes: GitChanges
+  busy: Busy
+  onContinue: () => void
+  onAbort: () => void
+  onAsk: () => void
+}): ReactNode {
+  const op = changes.operation!
+  const left = changes.files.filter((f) => f.conflicted).length
+  const what =
+    op.kind === 'merge'
+      ? `Merging ${op.other ?? 'another branch'}${changes.branch ? ` into ${changes.branch}` : ''}`
+      : op.kind === 'rebase'
+        ? `Rebasing your commits${op.other ? ` onto ${op.other}` : ''}`
+        : OPERATION_NAMES[op.kind]
+  return (
+    <div className="git-op" role="status">
+      <div className="git-op-text">
+        <span className="git-op-title">
+          <GitMerge /> {what}
+        </span>
+        <span className="git-op-hint">
+          {left
+            ? `${left === 1 ? '1 file has' : `${left} files have`} a conflict. Fix ${left === 1 ? 'it' : 'each one'}, mark ${left === 1 ? 'it' : 'them'} resolved, then continue.`
+            : 'No conflicts left. Continue to finish it.'}
+        </span>
+      </div>
+      <div className="git-op-actions">
+        <button className="btn primary" disabled={!!busy || left > 0} onClick={onContinue}>
+          {busy === 'operation' ? <LoaderCircle className="spin" /> : null}
+          Continue
+        </button>
+        {left ? (
+          <button className="btn" disabled={!!busy} onClick={onAsk}>
+            Ask Claude to resolve
+          </button>
+        ) : null}
+        <button className="btn ghost" disabled={!!busy} onClick={onAbort}>
+          Call it off
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** A commit in the history: its subject, and opened, its whole message, files and what can be done with it. */
+function CommitRow({
+  c,
+  open,
+  files,
+  isHead,
+  headPushed,
+  web,
+  project,
+  onToggle,
+  onRevert,
+  onUndo
+}: {
+  c: GitCommit
+  open: boolean
+  files: GitCommitFile[] | null
+  isHead: boolean
+  headPushed: boolean
+  web: string | null
+  project: Project
+  onToggle: () => void
+  onRevert: () => void
+  onUndo: () => void
+}): ReactNode {
+  const s = useStore.getState()
+  // Branches and tags, without the HEAD arrow: the branch it points to is shown on its own.
+  const refs = c.refs.map((r) => r.replace(/^HEAD -> /, '')).filter((r) => r !== 'HEAD')
+  return (
+    <div className={`git-commit-item${open ? ' open' : ''}`}>
+      <button className="git-commit-row" aria-expanded={open} title={`${c.subject}\n${c.short} by ${c.author}`} onClick={onToggle}>
+        <span className={`git-commit-dot${c.unpushed ? ' is-local' : ''}${c.merge ? ' is-merge' : ''}`} aria-hidden="true" />
+        <span className="git-commit-subject">{c.subject}</span>
+        {refs.slice(0, 2).map((r) => (
+          <span key={r} className={`git-ref${r.startsWith('tag: ') ? ' is-tag' : r.includes('/') ? ' is-remote' : ''}`}>
+            {r.replace(/^tag: /, '')}
+          </span>
+        ))}
+        <span className="git-commit-when">{timeAgo(c.at)}</span>
+      </button>
+      {open ? (
+        <div className="git-commit-detail">
+          {c.body ? <p className="git-commit-body selectable">{c.body}</p> : null}
+          <p className="git-commit-meta">
+            {c.author}, {new Date(c.at).toLocaleString()}
+            {c.unpushed ? '. Not pushed yet' : ''}
+          </p>
+          <div className="git-commit-tools">
+            <button className="btn small-btn" title={c.hash} onClick={() => void navigator.clipboard.writeText(c.hash).then(() => s.showToast(`Copied ${c.short}.`))}>
+              <Copy /> {c.short}
+            </button>
+            {isHead && c.unpushed && !headPushed ? (
+              <button className="btn small-btn" title="Take this commit back: its changes stay, staged, and its message goes back in the box" onClick={onUndo}>
+                <Undo2 /> Undo commit
+              </button>
+            ) : (
+              <button className="btn small-btn" title="Make a new commit that undoes this one" onClick={onRevert}>
+                <Undo2 /> Revert
+              </button>
+            )}
+            {web && !c.unpushed ? (
+              <button className="btn small-btn" title="See this commit on the web" onClick={() => void window.loom.openExternal(`${web}/commit/${c.hash}`)}>
+                <ExternalLink /> Open
+              </button>
+            ) : null}
+          </div>
+          <div className="git-commit-files">
+            {files === null ? (
+              <p className="pane-note">
+                <LoaderCircle className="spin" /> Reading the files
+              </p>
+            ) : files.length === 0 ? (
+              <p className="pane-note">No files in this folder changed.</p>
+            ) : (
+              files.map((f) => (
+                <button key={f.path} className="git-row" title={f.path} onClick={() => s.openDiff(project.id, f.abs, c.hash, c.short)}>
+                  <span className={`git-letter s-${f.status}`}>{f.status}</span>
+                  <span className="tree-name">{f.path.split('/').pop()}</span>
+                  <span className="tree-dir">{relPath(f.abs, project.path).split(/[\\/]/).slice(0, -1).join('/')}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/** Uncommitted work in a project, the commit box, branches, stashes and history. */
 export function GitPanel({ project }: { project: Project }): ReactNode {
   const changes = useStore((s) => s.gitChanges[project.id])
   const [message, setMessage] = useState(() => drafts.get(project.id) ?? '')
@@ -111,11 +300,14 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
   const [note, setNote] = useState<Note | null>(null)
   const [showDetail, setShowDetail] = useState(false)
   const [confirm, setConfirm] = useState<string | null>(null)
-  const [newBranch, setNewBranch] = useState<string | null>(null)
+  const [amend, setAmend] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [log, setLog] = useState<GitCommit[] | null>(null)
+  const [logMore, setLogMore] = useState(false)
   const [openCommit, setOpenCommit] = useState<string | null>(null)
-  const [commitFiles, setCommitFiles] = useState<GitCommitFile[]>([])
+  const [commitFiles, setCommitFiles] = useState<GitCommitFile[] | null>(null)
+  const [stashOpen, setStashOpen] = useState(false)
+  const [stashes, setStashes] = useState<GitStash[] | null>(null)
   // Files picked with Ctrl+click and Shift+click, and where a Shift+click range starts.
   const [picked, setPicked] = useState<Set<string>>(new Set())
   // By file, not by row number: the list refreshes every few seconds and rows move.
@@ -123,6 +315,7 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
   const dir = project.path
   const s = useStore.getState()
   const refresh = (): void => void useStore.getState().refreshChanges(project.id)
+  const fetching = useRef(false)
 
   useEffect(() => {
     refresh()
@@ -132,9 +325,40 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
     return () => clearInterval(t)
   }, [project.id])
 
+  // What is new on the remote, quietly, so the pull count is real: when the panel opens with an old
+  // fetch behind it, then every few minutes while Loom has focus. Never asks for a sign-in.
+  const fetchQuietly = async (): Promise<void> => {
+    if (fetching.current) return
+    fetching.current = true
+    await window.loom.gitFetch(dir, true).catch(() => undefined)
+    fetching.current = false
+    refresh()
+  }
+  const hasRemote = !!changes?.remote
   useEffect(() => {
-    if (historyOpen) void window.loom.gitLog(dir).then(setLog)
-  }, [historyOpen, changes?.ahead, changes?.branch])
+    if (!hasRemote) return
+    const last = useStore.getState().gitChanges[project.id]?.fetchedAt ?? 0
+    if (Date.now() - last > 3 * 60_000) void fetchQuietly()
+    const t = setInterval(() => {
+      if (document.hasFocus()) void fetchQuietly()
+    }, FETCH_EVERY)
+    return () => clearInterval(t)
+  }, [project.id, hasRemote])
+
+  const loadLog = async (): Promise<void> => {
+    const page = await window.loom.gitLog(dir)
+    setLog(page.commits)
+    setLogMore(page.more)
+  }
+  useEffect(() => {
+    if (historyOpen) void loadLog()
+  }, [historyOpen, changes?.ahead, changes?.behind, changes?.branch, changes?.hasCommits])
+
+  const stashCount = changes?.stashes ?? 0
+  useEffect(() => {
+    if (stashOpen || stashCount) void window.loom.gitStashes(dir).then(setStashes)
+    else setStashes([])
+  }, [stashOpen, stashCount])
 
   // Files committed or dropped since leave the selection, so they aren't picked again if they come
   // back later; a question about throwing a file away goes when that file has.
@@ -146,6 +370,8 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
       return next.size === p.size ? p : next
     })
     setConfirm((c) => (c === '*' ? (changes.files.length ? c : null) : c && c !== 'picked' && !changes.files.some((f) => f.abs === c) ? null : c))
+    // Amending needs a last commit that is yours alone.
+    if (changes.headPushed || !changes.hasCommits) setAmend(false)
   }, [changes])
 
   const setDraft = (v: string): void => {
@@ -160,13 +386,37 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
     setNote(null)
     setShowDetail(false)
     const r = await fn().catch((e: Error) => ({ ok: false, output: e.message }) as GitResult)
+    // The panel shows the result before it takes the next click: a menu opened right after a
+    // commit must know there is a commit to amend.
+    await useStore.getState().refreshChanges(project.id)
     setBusy(null)
-    refresh()
     // A commit, pull or branch switch changes the history too.
-    if (historyOpen) void window.loom.gitLog(dir).then(setLog)
-    if (!r.ok) setNote({ tone: 'err', text: r.output.split('\n').find((l) => l.trim()) ?? 'That did not work.', detail: r.output })
+    if (historyOpen) void loadLog()
+    if (stashOpen || stashCount) void window.loom.gitStashes(dir).then(setStashes)
+    // A conflict is shown by the banner on top, with what to do about it.
+    if (!r.ok && r.conflict && useStore.getState().gitChanges[project.id]?.operation) return r
+    if (!r.ok) setNote({ tone: 'err', text: r.output.split('\n').find((l) => l.trim()) ?? 'That did not work.', detail: r.output, actions: followUps(r) })
     else if (done) setNote({ tone: 'ok', text: done, detail: r.output || undefined })
     return r
+  }
+
+  /** What to offer after a refusal: a choice of merge or rebase, a pull before a push. */
+  const followUps = (r: GitResult): NoteAction[] | undefined => {
+    if (!r.diverged) return undefined
+    if (/turned the push down/.test(r.output)) return [{ label: 'Pull', primary: true, run: () => void pull('ff') }]
+    return [
+      { label: 'Merge', primary: true, run: () => void pull('merge') },
+      { label: 'Rebase', run: () => void pull('rebase') }
+    ]
+  }
+
+  const pull = (how: 'ff' | 'merge' | 'rebase'): Promise<GitResult> =>
+    run('pull', () => window.loom.gitPull(dir, how), how === 'ff' ? 'Up to date with the remote.' : how === 'merge' ? 'Merged the remote in.' : 'Your commits are on top of the remote now.')
+
+  const askClaude = (text: string): void => {
+    s.newChat(project.id)
+    const id = useStore.getState().activeTabId
+    if (id) useStore.getState().setDraft(id, text)
   }
 
   if (changes === undefined) {
@@ -188,8 +438,10 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
 
   const staged = changes.files.filter((f) => f.staged)
   const unstaged = changes.files.filter((f) => f.unstaged)
+  const conflicts = changes.files.filter((f) => f.conflicted)
   const nothing = changes.files.length === 0
   const stageAll = staged.length === 0
+  const canAmend = changes.hasCommits && !changes.headPushed && !changes.operation
 
   // The selection as files still there: a refresh may have committed or dropped some.
   const pickedStaged = staged.filter((f) => picked.has(keyOf('staged', f)))
@@ -197,7 +449,8 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
   const pickedFiles = [...new Map([...pickedStaged, ...pickedChanges].map((f) => [f.path, f])).values()]
   // A renamed file's old name goes along, or its removal would stay behind uncommitted.
   const pickedPaths = pickedFiles.flatMap((f) => (f.from ? [f.abs, `${changes.root}\\${f.from.replace(/\//g, '\\')}`] : [f.abs]))
-  const canCommit = !!message.trim() && !nothing && !busy
+  // Amending may only change the message, so it needs no changes.
+  const canCommit = !!message.trim() && (!nothing || amend) && !busy && !changes.operation
 
   const clearPicked = (): void => {
     setPicked(new Set())
@@ -229,15 +482,31 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
 
   const openRow = (f: GitFile): void => useStore.getState().openDiff(project.id, f.abs)
 
-  const commit = async (): Promise<void> => {
+  const commit = async (thenPush = false): Promise<void> => {
     if (!canCommit) return
     const only = pickedFiles.length ? pickedPaths : []
     const count = pickedFiles.length || (stageAll ? unstaged.length : staged.length)
-    const r = await run('commit', () => window.loom.gitCommit(dir, message.trim(), stageAll && !only.length, only), `Committed ${count === 1 ? '1 file' : `${count} files`}.`)
-    if (r.ok) {
-      setDraft('')
-      clearPicked()
-    }
+    const what = amend ? 'Amended the last commit.' : `Committed ${count === 1 ? '1 file' : `${count} files`}.`
+    const r = await run('commit', () => window.loom.gitCommit(dir, message.trim(), stageAll && !only.length && !amend, only, amend), what)
+    if (!r.ok) return
+    setDraft('')
+    setAmend(false)
+    clearPicked()
+    if (thenPush) await run('push', () => window.loom.gitPush(dir), `${what.replace(/\.$/, '')} and pushed.`)
+  }
+
+  /** Amending starts from the last commit's message, unless one is already being written. */
+  const startAmend = async (): Promise<void> => {
+    setAmend(true)
+    if (message.trim()) return
+    const page = await window.loom.gitLog(dir)
+    const last = page.commits[0]
+    if (last && !drafts.get(project.id)?.trim()) setDraft(last.body ? `${last.subject}\n\n${last.body}` : last.subject)
+  }
+
+  const undoCommit = async (): Promise<void> => {
+    const r = await run('commit', () => window.loom.gitUndoCommit(dir), 'Took the last commit back. Its changes are staged again.')
+    if (r.ok && r.message && !message.trim()) setDraft(r.message)
   }
 
   const discard = async (files: GitFile[]): Promise<void> => {
@@ -254,27 +523,149 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
     }
   }
 
+  const stash = async (): Promise<void> => {
+    const name = await s.askText({
+      title: 'Put these changes aside?',
+      body: 'Stashing takes every change in this project out of the folder, new files too, and keeps it to bring back later. Give it a name to find it by.',
+      value: changes.branch ? `Work on ${changes.branch}` : '',
+      placeholder: 'What these changes are',
+      confirm: 'Stash'
+    })
+    if (name === null) return
+    const r = await run('stash', () => window.loom.gitStash(dir, name), 'Put aside. Bring the changes back from Stashes.')
+    if (r.ok) setStashOpen(true)
+  }
+
+  const newBranch = async (): Promise<void> => {
+    const name = (
+      await s.askText({ title: 'New branch', body: 'Starts from where you are now. Your uncommitted changes come along.', value: '', placeholder: 'feature/name', confirm: 'Create' })
+    )
+      ?.trim()
+      .replace(/\s+/g, '-')
+    if (!name) return
+    if (!(await window.loom.gitBranchNameOk(dir, name))) {
+      setNote({ tone: 'err', text: `Git can't use "${name}" as a branch name. Use letters, numbers, dashes and slashes.` })
+      return
+    }
+    void run('switch', () => window.loom.gitSwitch(dir, name, true), `Started ${name}.`)
+  }
+
+  const deleteBranch = async (name: string): Promise<void> => {
+    const pick = await s.ask({
+      title: `Delete the branch ${name}?`,
+      body: 'Only the branch on this PC. Its commits stay wherever else they are, and the remote is not touched.',
+      choices: [
+        { id: 'delete', label: 'Delete', kind: 'danger' },
+        { id: 'cancel', label: 'Cancel', kind: 'ghost' }
+      ],
+      cancel: 'cancel'
+    })
+    if (pick !== 'delete') return
+    const r = await run('switch', () => window.loom.gitDeleteBranch(dir, name, false), `Deleted ${name}.`)
+    if (r.ok || !/not fully merged/i.test(r.output)) return
+    const force = await s.ask({
+      title: `${name} has commits no other branch has`,
+      body: 'Deleting it anyway loses those commits, unless they are on the remote.',
+      choices: [
+        { id: 'force', label: 'Delete anyway', kind: 'danger' },
+        { id: 'cancel', label: 'Keep it', kind: 'ghost' }
+      ],
+      cancel: 'cancel'
+    })
+    if (force === 'force') void run('switch', () => window.loom.gitDeleteBranch(dir, name, true), `Deleted ${name}.`)
+  }
+
   const branchMenu = async (e: React.MouseEvent): Promise<void> => {
     const at = (e.currentTarget as HTMLElement).getBoundingClientRect()
-    const { current, branches } = await window.loom.gitBranches(dir)
-    s.showMenu({ clientX: at.left, clientY: at.bottom + 4 }, [
-      ...branches.map((b) => ({
-        label: b,
-        checked: b === current,
+    const { current, local, remote } = await window.loom.gitBranches(dir)
+    const others = local.filter((b) => b.name !== current)
+    const items: MenuItem[] = [
+      { label: 'Branches', heading: true },
+      ...local.map((b) => ({
+        label: b.ahead || b.behind ? `${b.name}  (${[b.ahead ? `${b.ahead} to push` : '', b.behind ? `${b.behind} to pull` : ''].filter(Boolean).join(', ')})` : b.name,
+        checked: b.name === current,
         onSelect: () => {
-          if (b !== current) void run('switch', () => window.loom.gitSwitch(dir, b, false), `Switched to ${b}.`)
+          if (b.name !== current) void run('switch', () => window.loom.gitSwitch(dir, b.name, false), `Switched to ${b.name}.`)
         }
-      })),
-      { separator: true, label: '' },
-      { label: 'New branch…', onSelect: () => setNewBranch('') }
+      }))
+    ]
+    if (remote.length) {
+      items.push(
+        { separator: true, label: '' },
+        {
+          label: 'On the remote only',
+          submenu: remote.slice(0, 40).map((b) => ({
+            label: b.name,
+            onSelect: () => void run('switch', () => window.loom.gitSwitch(dir, b.name, false, true), `Switched to ${b.name.slice(b.name.indexOf('/') + 1)}, following ${b.name}.`)
+          }))
+        }
+      )
+    }
+    items.push({ separator: true, label: '' }, { label: 'New branch…', onSelect: () => void newBranch() })
+    if (others.length && current) {
+      items.push({
+        label: `Merge into ${current}`,
+        disabled: !!changes.operation,
+        submenu: others.map((b) => ({ label: b.name, onSelect: () => void run('switch', () => window.loom.gitMerge(dir, b.name), `Merged ${b.name} into ${current}.`) }))
+      })
+      items.push({ label: 'Delete a branch', submenu: others.map((b) => ({ label: b.name, danger: true, onSelect: () => void deleteBranch(b.name) })) })
+    }
+    if (changes.web && changes.branch && changes.upstream) {
+      items.push({ separator: true, label: '' }, { label: 'Open a pull request', onSelect: () => void window.loom.openExternal(`${changes.web}/compare/${encodeURIComponent(changes.branch!)}?expand=1`) })
+    }
+    s.showMenu({ clientX: at.left, clientY: at.bottom + 4 }, items)
+  }
+
+  const moreMenu = (e: React.MouseEvent): void => {
+    const at = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    s.showMenu({ clientX: at.right - 220, clientY: at.bottom + 4 }, [
+      { label: 'Fetch now', disabled: !changes.remote || !!busy, onSelect: () => void run('fetch', () => window.loom.gitFetch(dir), 'Fetched. The counts are up to date.') },
+      { label: 'Stash changes…', disabled: nothing || !!busy || !!changes.operation, onSelect: () => void stash() },
+      { label: 'Undo last commit', disabled: !canAmend || !!busy, onSelect: () => void undoCommit() },
+      ...(changes.web ? [{ separator: true, label: '' }, { label: 'Open on the web', onSelect: () => void window.loom.openExternal(changes.web!) }] : [])
+    ])
+  }
+
+  const commitMenu = (e: React.MouseEvent): void => {
+    const at = (e.currentTarget as HTMLElement).getBoundingClientRect()
+    s.showMenu({ clientX: at.right - 230, clientY: at.bottom + 4 }, [
+      { label: amend ? 'Amend and push' : 'Commit and push', disabled: !canCommit || !changes.remote, onSelect: () => void commit(true) },
+      amend
+        ? { label: 'Make a new commit instead', onSelect: () => setAmend(false) }
+        : {
+            label: canAmend ? 'Amend the last commit' : changes.headPushed ? 'Amend the last commit (it is pushed already)' : 'Amend the last commit',
+            disabled: !canAmend,
+            onSelect: () => void startAmend()
+          }
     ])
   }
 
   const toggleCommit = async (hash: string): Promise<void> => {
     if (openCommit === hash) return setOpenCommit(null)
     setOpenCommit(hash)
-    setCommitFiles([])
+    setCommitFiles(null)
     setCommitFiles(await window.loom.gitCommitFiles(dir, hash))
+  }
+
+  const revert = async (c: GitCommit): Promise<void> => {
+    const pick = await s.ask({
+      title: `Revert "${c.subject}"?`,
+      body: 'Makes a new commit that undoes its changes. The original commit stays in the history.',
+      choices: [
+        { id: 'revert', label: 'Revert', kind: 'primary' },
+        { id: 'cancel', label: 'Cancel', kind: 'ghost' }
+      ],
+      cancel: 'cancel'
+    })
+    if (pick === 'revert') void run('commit', () => window.loom.gitRevert(dir, c.hash), `Reverted ${c.short}.`)
+  }
+
+  const moreLog = async (): Promise<void> => {
+    setBusy('history')
+    const page = await window.loom.gitLog(dir, log?.length ?? 0)
+    setBusy(null)
+    setLog((cur) => [...(cur ?? []), ...page.commits.filter((c) => !cur?.some((x) => x.hash === c.hash))])
+    setLogMore(page.more)
   }
 
   const confirmStrip = (key: string, files: GitFile[], what: string): ReactNode =>
@@ -292,12 +683,23 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
       </div>
     ) : null
 
-  const commitLabel = pickedFiles.length ? `Commit ${pickedFiles.length} selected` : stageAll ? 'Commit all' : 'Commit'
-  const commitTitle = pickedFiles.length
-    ? 'Commits only the selected files. Anything else you staged stays staged'
-    : stageAll
-      ? 'Nothing is staged, so this stages every change first'
-      : 'Commit the staged files'
+  const commitLabel = amend ? 'Amend' : pickedFiles.length ? `Commit ${pickedFiles.length} selected` : stageAll ? 'Commit all' : 'Commit'
+  const commitTitle = amend
+    ? 'Replaces the last commit with this message, and whatever is staged'
+    : pickedFiles.length
+      ? 'Commits only the selected files. Anything else you staged stays staged'
+      : stageAll
+        ? 'Nothing is staged, so this stages every change first'
+        : 'Commit the staged files'
+
+  // Where the branch stands against the remote, in one quiet line.
+  const sync = !changes.branch
+    ? null
+    : !changes.remote
+      ? 'Only on this PC: the repository has no remote.'
+      : !changes.upstream
+        ? `Not published yet. Push sends it to ${changes.remote}.`
+        : `Follows ${changes.upstream}${changes.fetchedAt ? `, checked ${timeAgo(changes.fetchedAt)}` : ''}.`
 
   return (
     <div
@@ -310,68 +712,79 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
       }}
     >
       <div className="git-head">
-        <button className="git-branch" title="Switch branch, or start a new one" onClick={(e) => void branchMenu(e)} disabled={!!busy}>
+        <button className="git-branch" title="Switch, start, merge or delete branches" onClick={(e) => void branchMenu(e)} disabled={!!busy}>
           <GitBranch />
-          <span className="git-branch-name">{changes.branch ?? 'no branch'}</span>
+          <span className="git-branch-name">{changes.branch ?? (changes.operation ? 'no branch (mid-rebase)' : 'no branch')}</span>
           <ChevronDown className="git-branch-caret" />
         </button>
         <span className="git-head-actions">
           <button
             className={`git-sync${changes.behind ? ' is-due' : ''}`}
-            title={changes.behind ? `Pull ${changes.behind} new commit${changes.behind === 1 ? '' : 's'}` : 'Pull: get new commits from GitHub'}
-            disabled={!!busy || !changes.upstream}
-            onClick={() => void run('pull', () => window.loom.gitPull(dir), 'Up to date with the remote.')}
+            title={changes.behind ? `Pull ${changes.behind} new commit${changes.behind === 1 ? '' : 's'}` : 'Pull: get new commits from the remote'}
+            disabled={!!busy || !changes.upstream || !!changes.operation}
+            onClick={() => void pull('ff')}
           >
-            {busy === 'pull' ? <LoaderCircle className="spin" /> : <ArrowDown />}
+            {busy === 'pull' || busy === 'fetch' ? <LoaderCircle className="spin" /> : <ArrowDown />}
             {changes.behind ? changes.behind : null}
           </button>
           <button
-            className={`git-sync${changes.ahead || !changes.upstream ? ' is-due' : ''}`}
-            title={changes.upstream ? (changes.ahead ? `Push ${changes.ahead} commit${changes.ahead === 1 ? '' : 's'}` : 'Push: nothing waiting') : 'Publish this branch to GitHub'}
-            disabled={!!busy || (!!changes.upstream && !changes.ahead)}
+            className={`git-sync${changes.ahead || (!changes.upstream && changes.remote && changes.hasCommits) ? ' is-due' : ''}`}
+            title={changes.upstream ? (changes.ahead ? `Push ${changes.ahead} commit${changes.ahead === 1 ? '' : 's'}` : 'Push: nothing waiting') : `Publish this branch to ${changes.remote ?? 'a remote'}`}
+            disabled={!!busy || !changes.remote || !changes.hasCommits || (!!changes.upstream && !changes.ahead) || !!changes.operation}
             onClick={() => void run('push', () => window.loom.gitPush(dir), changes.upstream ? 'Pushed.' : 'Published.')}
           >
             {busy === 'push' ? <LoaderCircle className="spin" /> : <ArrowUp />}
             {changes.ahead ? changes.ahead : null}
           </button>
-          <button className="icon-btn small" title="Check again" onClick={refresh}>
-            <RotateCw />
+          <button className="icon-btn small" title="More: fetch, stash, undo the last commit" aria-label="More Git actions" onClick={moreMenu}>
+            <MoreHorizontal />
           </button>
         </span>
       </div>
+      {sync ? <p className="git-sync-line">{sync}</p> : null}
 
-      {newBranch !== null ? (
-        <form
-          className="git-newbranch"
-          onSubmit={(e) => {
-            e.preventDefault()
-            const name = newBranch.trim().replace(/\s+/g, '-')
-            if (!name) return
-            setNewBranch(null)
-            void run('switch', () => window.loom.gitSwitch(dir, name, true), `Started ${name}. Your changes came along.`)
+      {changes.operation ? (
+        <OperationBanner
+          changes={changes}
+          busy={busy}
+          onContinue={() => void run('operation', () => window.loom.gitOperation(dir, 'continue'), 'Finished.')}
+          onAbort={async () => {
+            const pick = await s.ask({
+              title: 'Call it off?',
+              body: 'Everything goes back to how it was before it started. Conflicts you already fixed are lost.',
+              choices: [
+                { id: 'abort', label: 'Call it off', kind: 'danger' },
+                { id: 'cancel', label: 'Keep going', kind: 'ghost' }
+              ],
+              cancel: 'cancel'
+            })
+            if (pick === 'abort') void run('operation', () => window.loom.gitOperation(dir, 'abort'), 'Called off. Everything is as it was before.')
           }}
-        >
-          <input
-            className="git-input"
-            autoFocus
-            placeholder="New branch name"
-            value={newBranch}
-            onChange={(e) => setNewBranch(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setNewBranch(null)}
-          />
-          <button className="btn" type="submit" disabled={!newBranch.trim()}>
-            Create
-          </button>
-        </form>
+          onAsk={() =>
+            askClaude(
+              `A git ${changes.operation!.kind} in this project stopped on conflicts in: ${conflicts.map((f) => f.path).join(', ')}. ` +
+                'Look at each conflict, resolve it keeping the intent of both sides, stage the files, and tell me what you chose. Don\'t continue or commit the ' +
+                `${changes.operation!.kind} yourself; I will.`
+            )
+          }
+        />
       ) : null}
 
       <div className="git-commit">
+        {amend ? (
+          <p className="git-amend-line">
+            Amending the last commit.{' '}
+            <button className="note-toggle" onClick={() => setAmend(false)}>
+              Make a new one instead
+            </button>
+          </p>
+        ) : null}
         <textarea
           className="git-input git-message selectable"
           rows={3}
-          placeholder={nothing ? 'Nothing to commit' : 'Commit message (Ctrl+Enter to commit)'}
+          placeholder={changes.operation ? 'Finish or call off the merge first' : nothing && !amend ? 'Nothing to commit' : 'Commit message (Ctrl+Enter to commit)'}
           value={message}
-          disabled={nothing && !message}
+          disabled={(nothing && !message && !amend) || !!changes.operation}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && e.ctrlKey) {
@@ -383,7 +796,7 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
         <div className="git-commit-actions">
           <button
             className="btn"
-            disabled={nothing || !!busy}
+            disabled={nothing || !!busy || !!changes.operation}
             title={
               pickedFiles.length
                 ? 'Claude reads the selected files and writes the message, following your commit rules'
@@ -399,37 +812,43 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
               const now = drafts.get(project.id) ?? ''
               if (now !== before) {
                 // You typed while Claude wrote: your text stays, Claude's is one click away.
-                setNote({ tone: 'ok', text: "Claude's message is ready. Yours is kept.", swap: { label: "Use Claude's", text: r.message } })
+                setNote({ tone: 'ok', text: "Claude's message is ready. Yours is kept.", actions: [{ label: "Use Claude's", run: () => setDraft(r.message!) }] })
               } else {
                 setDraft(r.message)
-                if (before.trim()) setNote({ tone: 'ok', text: 'Claude wrote the message.', swap: { label: 'Undo', text: before } })
+                if (before.trim()) setNote({ tone: 'ok', text: 'Claude wrote the message.', actions: [{ label: 'Undo', run: () => setDraft(before) }] })
               }
             }}
           >
             {busy === 'write' ? <LoaderCircle className="spin" /> : <PenLine />}
             {busy === 'write' ? 'Writing' : 'Write with Claude'}
           </button>
-          <button className="btn primary" disabled={!canCommit} title={commitTitle} onClick={() => void commit()}>
-            {busy === 'commit' ? <LoaderCircle className="spin" /> : null}
-            {commitLabel}
-          </button>
+          <span className="git-split">
+            <button className="btn primary" disabled={!canCommit} title={commitTitle} onClick={() => void commit()}>
+              {busy === 'commit' ? <LoaderCircle className="spin" /> : null}
+              {commitLabel}
+            </button>
+            <button className="btn primary git-split-caret" aria-label="More ways to commit" title="Commit and push, or amend the last commit" disabled={!!busy || !!changes.operation} onClick={commitMenu}>
+              <ChevronDown />
+            </button>
+          </span>
         </div>
       </div>
 
       {note ? (
         <div className={`git-note tone-${note.tone}`} role="status">
           <span>{note.text}</span>
-          {note.swap ? (
+          {note.actions?.map((a) => (
             <button
+              key={a.label}
               className="note-toggle"
               onClick={() => {
-                setDraft(note.swap!.text)
                 setNote(null)
+                a.run()
               }}
             >
-              {note.swap.label}
+              {a.label}
             </button>
-          ) : null}
+          ))}
           {note.detail && note.detail !== note.text ? (
             <button className="note-toggle" onClick={() => setShowDetail((v) => !v)}>
               {showDetail ? 'Hide' : 'Details'}
@@ -438,7 +857,6 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
           {showDetail && note.detail ? <pre className="note-detail selectable">{note.detail}</pre> : null}
         </div>
       ) : null}
-
 
       <div
         className="git-lists"
@@ -483,9 +901,12 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
         {unstaged.length ? (
           <section className="git-section">
             <div className="git-section-head">
-              <span>Changes</span>
+              <span>{conflicts.length && conflicts.length === unstaged.length ? 'Conflicts' : 'Changes'}</span>
               <span className="git-count">{unstaged.length}</span>
               <span className="git-section-actions">
+                <button className="icon-btn small" title="Put all changes aside (stash)" disabled={!!changes.operation} onClick={() => void stash()}>
+                  <ArrowDown />
+                </button>
                 <button className="icon-btn small" title="Throw away all changes" onClick={() => setConfirm('*')}>
                   <Undo2 />
                 </button>
@@ -515,6 +936,55 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
           </section>
         ) : null}
 
+        {stashCount ? (
+          <section className="git-section">
+            <button className="git-section-head git-history-toggle" aria-expanded={stashOpen} onClick={() => setStashOpen((v) => !v)}>
+              <ChevronRight className={`tree-chev${stashOpen ? ' open' : ''}`} />
+              <span>Stashes</span>
+              <span className="git-count">{stashCount}</span>
+            </button>
+            {stashOpen
+              ? (stashes ?? []).map((x) => (
+                  <div key={x.ref} className="git-row git-stash-row" tabIndex={-1}>
+                    <span className="tree-name" title={x.message}>
+                      {x.message}
+                    </span>
+                    <span className="tree-dir">{timeAgo(x.at)}</span>
+                    <span className="git-actions">
+                      <button
+                        className="icon-btn small"
+                        title="Bring these changes back, and take them off the list"
+                        aria-label={`Bring back ${x.message}`}
+                        onClick={() => void run('stash', () => window.loom.gitStashAct(dir, x.ref, 'pop'), 'Brought back.')}
+                      >
+                        <ArrowUp />
+                      </button>
+                      <button
+                        className="icon-btn small"
+                        title="Delete this stash"
+                        aria-label={`Delete ${x.message}`}
+                        onClick={async () => {
+                          const pick = await s.ask({
+                            title: 'Delete this stash?',
+                            body: `"${x.message}" is gone for good after this.`,
+                            choices: [
+                              { id: 'drop', label: 'Delete', kind: 'danger' },
+                              { id: 'cancel', label: 'Keep it', kind: 'ghost' }
+                            ],
+                            cancel: 'cancel'
+                          })
+                          if (pick === 'drop') void run('stash', () => window.loom.gitStashAct(dir, x.ref, 'drop'), 'Deleted the stash.')
+                        }}
+                      >
+                        <X />
+                      </button>
+                    </span>
+                  </div>
+                ))
+              : null}
+          </section>
+        ) : null}
+
         <section className="git-section">
           <button className="git-section-head git-history-toggle" aria-expanded={historyOpen} onClick={() => setHistoryOpen((v) => !v)}>
             <ChevronRight className={`tree-chev${historyOpen ? ' open' : ''}`} />
@@ -528,29 +998,28 @@ export function GitPanel({ project }: { project: Project }): ReactNode {
             ) : log.length === 0 ? (
               <p className="pane-note pad">No commits yet.</p>
             ) : (
-              log.map((c) => (
-                <div key={c.hash}>
-                  <button className={`git-commit-row${openCommit === c.hash ? ' open' : ''}`} title={`${c.subject}\n${c.short} by ${c.author}`} onClick={() => void toggleCommit(c.hash)}>
-                    <span className="git-commit-subject">{c.subject}</span>
-                    <span className="git-commit-when">{timeAgo(c.at)}</span>
+              <>
+                {log.map((c, i) => (
+                  <CommitRow
+                    key={c.hash}
+                    c={c}
+                    open={openCommit === c.hash}
+                    files={openCommit === c.hash ? commitFiles : null}
+                    isHead={i === 0 && c.refs.some((r) => r.startsWith('HEAD'))}
+                    headPushed={changes.headPushed}
+                    web={changes.web}
+                    project={project}
+                    onToggle={() => void toggleCommit(c.hash)}
+                    onRevert={() => void revert(c)}
+                    onUndo={() => void undoCommit()}
+                  />
+                ))}
+                {logMore ? (
+                  <button className="git-more" disabled={busy === 'history'} onClick={() => void moreLog()}>
+                    {busy === 'history' ? <LoaderCircle className="spin" /> : null} Show older commits
                   </button>
-                  {openCommit === c.hash ? (
-                    <div className="git-commit-files">
-                      {commitFiles.length === 0 ? (
-                        <p className="pane-note">No files in this folder changed.</p>
-                      ) : (
-                        commitFiles.map((f) => (
-                          <button key={f.path} className="git-row" title={f.path} onClick={() => s.openDiff(project.id, f.abs, c.hash, c.short)}>
-                            <span className={`git-letter s-${f.status}`}>{f.status}</span>
-                            <span className="tree-name">{f.path.split('/').pop()}</span>
-                            <span className="tree-dir">{relPath(f.abs, project.path).split(/[\\/]/).slice(0, -1).join('/')}</span>
-                          </button>
-                        ))
-                      )}
-                    </div>
-                  ) : null}
-                </div>
-              ))
+                ) : null}
+              </>
             )
           ) : null}
         </section>

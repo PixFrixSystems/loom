@@ -626,6 +626,22 @@ export interface GitFile {
   conflicted: boolean
   /** The old name of a renamed file */
   from?: string
+  /** Lines added and removed on the staged side; null for a binary file */
+  stagedLines?: GitLines | null
+  /** Lines added and removed in the folder, not staged yet; null for a binary file */
+  workLines?: GitLines | null
+}
+
+export interface GitLines {
+  added: number
+  removed: number
+}
+
+/** A merge, rebase, cherry-pick or revert that stopped half way, usually on a conflict */
+export interface GitOperation {
+  kind: 'merge' | 'rebase' | 'cherry-pick' | 'revert'
+  /** What is being merged in, or rebased onto, when git says */
+  other?: string
 }
 
 export interface GitChanges {
@@ -635,21 +651,85 @@ export interface GitChanges {
   ahead: number
   behind: number
   files: GitFile[]
+  /** The remote a push goes to: the branch's own, else origin, else the first; null with none */
+  remote: string | null
+  /** The repository's page on the web (GitHub, GitLab, Bitbucket), when its remote has one */
+  web: string | null
+  /** When it last fetched from the remote (epoch ms), as far as git can tell */
+  fetchedAt: number | null
+  /** Stopped half way through a merge or the like */
+  operation: GitOperation | null
+  /** Changes put aside with Stash */
+  stashes: number
+  /** It has at least one commit */
+  hasCommits: boolean
+  /** The last commit is on the remote already, so undoing or amending it would rewrite shared history */
+  headPushed: boolean
 }
 
 export interface GitCommit {
   hash: string
   short: string
   subject: string
+  /** The rest of the message, after the subject */
+  body: string
   author: string
   /** epoch ms */
   at: number
+  /** Branches and tags pointing at it, as git shows them ("HEAD -> main", "origin/main", "tag: v1") */
+  refs: string[]
+  /** More than one parent: a merge */
+  merge: boolean
+  /** Not on the remote yet */
+  unpushed: boolean
+}
+
+export interface GitLogPage {
+  commits: GitCommit[]
+  /** There are older ones */
+  more: boolean
 }
 
 export interface GitCommitFile {
   path: string
   abs: string
   status: string
+}
+
+export interface GitBranch {
+  name: string
+  /** For a local branch: the remote branch it follows */
+  upstream?: string | null
+  ahead?: number
+  behind?: number
+  /** Its last commit (epoch ms) */
+  at: number
+}
+
+export interface GitBranches {
+  current: string | null
+  local: GitBranch[]
+  /** Remote branches with no local branch of the same name, as "origin/feature" */
+  remote: GitBranch[]
+}
+
+export interface GitStash {
+  /** "stash@{0}" */
+  ref: string
+  message: string
+  /** epoch ms */
+  at: number
+  /** The branch it was made on */
+  branch?: string
+}
+
+/** One file's changes as text, for a screen with no room for two side-by-side versions */
+export interface GitPatch {
+  text: string
+  binary?: boolean
+  /** Cut short: too long to send whole */
+  cut?: boolean
+  error?: string
 }
 
 export interface GitDiffResult {
@@ -665,6 +745,12 @@ export interface GitResult {
   output: string
   /** Where copies of thrown-away changes were kept */
   backup?: string
+  /** A pull refused because the branch and the remote have both moved on: merge or rebase decide it */
+  diverged?: boolean
+  /** It stopped on a conflict that needs resolving */
+  conflict?: boolean
+  /** Undoing a commit: its message, to put back in the box */
+  message?: string
 }
 
 export interface ClaudeInfo {

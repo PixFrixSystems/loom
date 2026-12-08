@@ -1795,6 +1795,253 @@
   font-weight: 600;
 }
 
+/* Where the branch stands against its remote: one quiet line under the branch */
+.git-sync-line {
+  margin: -4px 8px 10px 12px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/* Lines added and removed, after the file name; out of the way of the row's buttons on hover */
+.git-lines {
+  display: inline-flex;
+  flex: none;
+  gap: 5px;
+  margin-left: auto;
+  padding-left: 6px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.git-lines .is-add {
+  color: var(--ok);
+}
+
+.git-lines .is-del {
+  color: var(--danger);
+}
+
+.git-lines.is-binary {
+  color: var(--text-3);
+}
+
+.git-row:hover .git-lines,
+.git-row:focus-within .git-lines {
+  display: none;
+}
+
+/* The commit button and its menu, joined into one control */
+.git-split {
+  display: inline-flex;
+  gap: 1px;
+}
+
+.git-split > .btn:first-child {
+  border-top-right-radius: 4px;
+  border-bottom-right-radius: 4px;
+}
+
+.git-split > .git-split-caret {
+  width: 26px;
+  padding: 0;
+  border-top-left-radius: 4px;
+  border-bottom-left-radius: 4px;
+}
+
+.git-split-caret svg {
+  width: 13px;
+  height: 13px;
+}
+
+.git-amend-line {
+  color: var(--warn);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.git-amend-line .note-toggle {
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.25);
+  text-underline-offset: 3px;
+}
+
+/* A merge or rebase that stopped half way: it holds everything else up, so it sits on top */
+.git-op {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0 8px 10px 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  box-shadow: inset 0 0 0 1px rgba(240, 195, 138, 0.25);
+}
+
+.git-op-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.git-op-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.git-op-title svg {
+  width: 14px;
+  height: 14px;
+  color: var(--warn);
+}
+
+.git-op-hint {
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.git-op-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* History: a dot per commit, hollow for one not pushed yet */
+.git-commit-item.open {
+  margin-bottom: 4px;
+  border-radius: var(--radius);
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.git-commit-item .git-commit-row {
+  align-items: center;
+  padding-left: 10px;
+}
+
+.git-commit-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 2px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+
+.git-commit-dot.is-local {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--light);
+}
+
+.git-commit-dot.is-merge {
+  border-radius: 2px;
+  transform: rotate(45deg) scale(0.9);
+}
+
+.git-ref {
+  flex: none;
+  max-width: 110px;
+  overflow: hidden;
+  padding: 1px 6px;
+  border-radius: var(--pill);
+  background: rgba(196, 194, 252, 0.12);
+  color: var(--light);
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.git-ref.is-remote {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-3);
+}
+
+.git-ref.is-tag {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.git-commit-detail {
+  padding: 2px 8px 8px 27px;
+}
+
+.git-commit-body {
+  margin-bottom: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.git-commit-meta {
+  margin-bottom: 8px;
+  color: var(--text-3);
+  font-size: 11.5px;
+}
+
+.git-commit-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+.git-commit-tools .btn {
+  height: 24px;
+  padding: 0 9px;
+  font-size: 11.5px;
+}
+
+.git-commit-tools .btn svg {
+  width: 12px;
+  height: 12px;
+}
+
+.git-commit-detail .git-commit-files {
+  padding: 2px 0 0 0;
+  margin-left: -8px;
+}
+
+.git-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0 10px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  transition: background-color var(--base) var(--ease-out), color var(--base) var(--ease-out);
+}
+
+.git-more:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text);
+}
+
+.git-more svg {
+  width: 13px;
+  height: 13px;
+}
+
+.git-stash-row {
+  padding-left: 26px;
+  cursor: default;
+}
+
 /* ---------- Diff tab ---------- */
 .diffview {
   display: flex;
