@@ -197,6 +197,33 @@ function grabbedHead(target: EventTarget | null): HTMLElement | null {
  */
 function DropTargets({ panes, rects }: { panes: Pane[]; rects: Record<string, Rect> }): ReactNode {
   const [hint, setHint] = useState<{ pane: string; zone: Edge | 'center' } | null>(null)
+  // This layer covers every pane, so it must never outlive the drag. A drag ends on the element
+  // that started it; when that element was redrawn away mid-drag (a running chat's header, a tab
+  // bar that changed), the end never arrives. So the drag also counts as over at any drop or drag
+  // end in the window, at Esc, and at the first mouse move or press: during a real drag the
+  // browser sends drag events only, never those.
+  useEffect(() => {
+    const over = (): void => {
+      if (useStore.getState().draggingTab) useStore.getState().set({ draggingTab: null })
+    }
+    // After the drop itself has been handled.
+    const later = (): void => void setTimeout(over, 0)
+    const key = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') over()
+    }
+    window.addEventListener('drop', later, true)
+    window.addEventListener('dragend', later, true)
+    window.addEventListener('pointermove', over, true)
+    window.addEventListener('pointerdown', over, true)
+    window.addEventListener('keydown', key, true)
+    return () => {
+      window.removeEventListener('drop', later, true)
+      window.removeEventListener('dragend', later, true)
+      window.removeEventListener('pointermove', over, true)
+      window.removeEventListener('pointerdown', over, true)
+      window.removeEventListener('keydown', key, true)
+    }
+  }, [])
   return (
     <div className="drop-layer">
       {panes.map((p) => {
