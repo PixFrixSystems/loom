@@ -136,16 +136,37 @@ export function claudeProgram(settings: LoomSettings): string {
   return executableFor(settings) ?? 'claude'
 }
 
+/** What an older Claude Code says when Loom asks it for something it doesn't have yet. */
+export const TOO_OLD = /unknown (option|command)|unrecognized (option|argument)|too many arguments/i
+
+export const OUTDATED_CLAUDE =
+  'The Claude Code on this PC is too old for Loom. Update it from Settings, Accounts (it keeps your sign-in and settings), then try again.'
+
+/** The version Claude Code reports, such as "2.1.3", or undefined when it doesn't say. */
+function claudeVersion(exe: string): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    execFile(exe, ['--version'], { windowsHide: true, timeout: 10000 }, (_err, stdout) => resolve(String(stdout).match(/\d+\.\d+\.\d+/)?.[0]))
+  })
+}
+
 /** Asks Claude Code whether this PC is signed in. It answers in JSON either way. */
 export function claudeAuthStatus(settings: LoomSettings): Promise<AuthStatus> {
   if (!executableFor(settings)) return Promise.resolve({ loggedIn: false, missing: true })
+  const exe = claudeProgram(settings)
   return new Promise((resolve) => {
-    execFile(claudeProgram(settings), ['auth', 'status', '--json'], { windowsHide: true, timeout: 20000 }, (err, stdout) => {
+    execFile(exe, ['auth', 'status', '--json'], { windowsHide: true, timeout: 20000 }, (err, stdout, stderr) => {
       try {
         const j = JSON.parse(stdout) as { loggedIn?: boolean; email?: string; subscriptionType?: string; authMethod?: string }
         resolve({ loggedIn: j.loggedIn === true, email: j.email, plan: j.subscriptionType, method: j.authMethod })
       } catch {
-        resolve({ loggedIn: false, error: err ? err.message : 'Claude Code did not answer.' })
+        // An older Claude Code has no `auth status`: say so, and look again for the program
+        // next time, since updating it can leave the new one somewhere else.
+        if (TOO_OLD.test(`${stderr}\n${stdout}\n${err?.message ?? ''}`)) {
+          installedCache = null
+          void claudeVersion(exe).then((version) => resolve({ loggedIn: false, outdated: true, version, program: exe }))
+          return
+        }
+        resolve({ loggedIn: false, error: err ? err.message : 'Claude Code did not answer.', program: exe })
       }
     })
   })
@@ -631,7 +652,11 @@ class ChatSession {
       for await (const message of q) this.handle(message)
     } catch (e) {
       if (!this.closed && !this.released.has(q)) {
-        failure = executableFor(this.settings()) ? (e as Error).message || 'Claude stopped unexpectedly' : MISSING_CLAUDE
+        failure = !executableFor(this.settings())
+          ? MISSING_CLAUDE
+          : TOO_OLD.test(`${this.stderrTail}\n${(e as Error).message}`)
+            ? OUTDATED_CLAUDE
+            : (e as Error).message || 'Claude stopped unexpectedly'
         this.onTurnDone(this.tabId, failure)
         const tail = this.stderrTail.trim().split(/\r?\n/).slice(-6).join('\n')
         this.emit({ type: 'items', items: [{ kind: 'note', id: randomUUID(), tone: 'error', text: failure, detail: tail || undefined }] })

@@ -2,7 +2,13 @@ import { BrowserWindow } from 'electron'
 import { homedir } from 'node:os'
 import { spawn, type IPty } from '@lydell/node-pty'
 import type { LoginState } from '@shared/types'
+import { OUTDATED_CLAUDE, TOO_OLD } from './claude'
 import { userEnv } from './servers'
+
+/** How long Claude Code has to show the sign-in address before Loom calls the sign-in stuck. */
+const NO_ADDRESS_MS = 45_000
+const OUTDATED_HINT =
+  "Claude Code hasn't opened a sign-in page yet. This usually means the Claude Code on this PC is out of date: update it, then sign in again."
 
 // Signing in runs Claude Code's own `claude auth login`, out of sight: Loom shows the steps
 // itself (the browser, a box for the code) instead of a terminal. It runs in a pseudo-terminal
@@ -55,8 +61,17 @@ export function startLogin(exe: string, onDone: () => void): LoginState {
   run = current
   setState({ status: 'waiting' })
   let succeeded = false
+  // Claude Code shows the sign-in address within a few seconds. One that never does is most likely
+  // stuck (an older Claude Code without `auth login` waits for a chat instead): say so and offer
+  // the update, rather than leave a spinner that never ends. It keeps running, in case it is only
+  // slow or shows its address in a way Loom doesn't recognise.
+  const stall = setTimeout(() => {
+    if (run !== current || state.url || succeeded || state.status !== 'waiting') return
+    setState({ ...state, message: OUTDATED_HINT, outdated: true })
+  }, NO_ADDRESS_MS)
   pty.onData((data) => {
     current.out = (current.out + data).slice(-20000)
+    if (!state.url && TOO_OLD.test(current.out.replace(ANSI, ''))) return giveUp(current, OUTDATED_CLAUDE, true)
     if (!state.url) {
       const url = signInUrl(current.out)
       if (url) setState({ ...state, url })
@@ -68,6 +83,7 @@ export function startLogin(exe: string, onDone: () => void): LoginState {
     }
   })
   pty.onExit(({ exitCode }) => {
+    clearTimeout(stall)
     if (run !== current) return
     run = null
     if (succeeded) return
@@ -84,6 +100,24 @@ export function startLogin(exe: string, onDone: () => void): LoginState {
       .filter((l) => l && !/^PS |Paste code here|If the browser didn't open|Opening browser/i.test(l))
     setState({ status: 'failed', message: lines.at(-1) ?? `Signing in stopped (code ${exitCode}).` })
   })
+  return state
+}
+
+/** Stops a sign-in that can't go anywhere, and says why. */
+function giveUp(current: { pty: IPty }, message: string, outdated = false): void {
+  if (run !== current) return
+  run = null
+  setState({ status: 'failed', message, outdated })
+  try {
+    current.pty.kill()
+  } catch {
+    // already gone
+  }
+}
+
+/** Says the sign-in can't start because the Claude Code on this PC is too old. */
+export function loginTooOld(): LoginState {
+  if (!run) setState({ status: 'failed', message: OUTDATED_CLAUDE, outdated: true })
   return state
 }
 

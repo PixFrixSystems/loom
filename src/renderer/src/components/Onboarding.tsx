@@ -48,6 +48,7 @@ export function Onboarding({ visible }: { visible: boolean }): ReactNode {
   const [checking, setChecking] = useState(false)
   const [signingIn, setSigningIn] = useState(false)
   const [installing, setInstalling] = useState(false)
+  const [updating, setUpdating] = useState(false)
   const [exists, setExists] = useState<Record<string, boolean>>({})
   const [picked, setPicked] = useState<Set<string> | null>(null)
   const [showAll, setShowAll] = useState(false)
@@ -170,10 +171,56 @@ export function Onboarding({ visible }: { visible: boolean }): ReactNode {
                   </button>
                 </div>
               </>
+            ) : auth.outdated ? (
+              <>
+                <p>
+                  The Claude Code on this PC{auth.version ? ` (version ${auth.version})` : ''} is too old for Loom. Update it first, then sign in
+                  here. Your sign-in and settings stay as they are.
+                </p>
+                {updating ? (
+                  <p className="start-hint">The update is running in the terminal beside this. When it finishes, this step moves on by itself.</p>
+                ) : null}
+                <div className="start-actions">
+                  <button
+                    className="btn primary"
+                    onClick={() => {
+                      setUpdating(true)
+                      s.openUpdateTerminal()
+                    }}
+                  >
+                    <Download /> Update Claude Code
+                  </button>
+                  <button className="btn ghost" disabled={checking} onClick={() => void check()}>
+                    {checking ? <LoaderCircle className="spin" /> : <RotateCw />} Check again
+                  </button>
+                </div>
+              </>
             ) : auth.error ? (
               <>
-                <p>Loom could not run Claude Code: {auth.error}</p>
-                <p className="start-hint">Pick another Claude Code program in Settings, or reinstall it.</p>
+                <p>Loom couldn&apos;t run Claude Code{auth.program ? ` at ${auth.program}` : ''}.</p>
+                <p className="start-hint selectable">{auth.error}</p>
+                <p className="start-hint">
+                  {installing
+                    ? "Anthropic's installer is running in the terminal beside this. When it finishes, this step moves on by itself."
+                    : 'Installing it again usually fixes this, and keeps your sign-in and settings.'}
+                </p>
+                <div className="start-actions">
+                  <button
+                    className="btn primary"
+                    onClick={() => {
+                      setInstalling(true)
+                      s.openInstallTerminal()
+                    }}
+                  >
+                    <Download /> Install Claude Code again
+                  </button>
+                  <button className="btn ghost" disabled={checking} onClick={() => void check()}>
+                    {checking ? <LoaderCircle className="spin" /> : <RotateCw />} Check again
+                  </button>
+                  <button className="btn ghost" onClick={() => s.openSettings('claude')}>
+                    Choose another program
+                  </button>
+                </div>
               </>
             ) : (
               <>

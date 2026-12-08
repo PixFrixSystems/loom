@@ -370,6 +370,8 @@ interface Store extends PersistedState {
   openStart: () => void
   /** Runs Anthropic's Claude Code installer in a terminal beside the getting-started steps. */
   openInstallTerminal: () => void
+  /** Updates the Claude Code Loom runs, in a terminal beside the current tab, for one too old for Loom. */
+  openUpdateTerminal: () => void
   /** Opens a terminal tab that runs one command, such as a tool's own sign-in */
   runInTerminal: (title: string, run: string) => void
 
@@ -1364,6 +1366,34 @@ export const useStore = create<Store>((set, get) => {
       }
       set((s) => ({ tabs: [...s.tabs, tab] }))
       get().splitPane('right', tab.id)
+    },
+    openUpdateTerminal: () => {
+      if (POPOUT_TAB) return
+      const open = get().tabs.find((t) => t.kind === 'terminal' && t.title === 'Update Claude Code')
+      if (open) return get().activate(open.id)
+      void window.loom.claudeProgram().then((exe) => {
+        // Claude Code's own updater first; if that doesn't work (an install it can't update),
+        // Anthropic's installer puts the current version in place. Sign-in and settings stay.
+        const script = [
+          "Write-Host 'Updating Claude Code...'",
+          `& '${exe.replace(/'/g, "''")}' update`,
+          "if ($LASTEXITCODE -ne 0) { Write-Host 'Running the Claude Code installer instead...'; irm https://claude.ai/install.ps1 | iex }",
+          "Write-Host 'Done. Go back to Loom: it picks up the new version by itself.'"
+        ].join('; ')
+        let run = script
+        if (get().settings.shell !== 'powershell') {
+          // Another shell would read the $ and quotes itself; hand PowerShell the script encoded.
+          let bytes = ''
+          for (let i = 0; i < script.length; i++) {
+            const c = script.charCodeAt(i)
+            bytes += String.fromCharCode(c & 255, c >> 8)
+          }
+          run = `powershell -NoProfile -EncodedCommand ${btoa(bytes)}`
+        }
+        const tab: TerminalTab = { id: uid(), kind: 'terminal', projectId: null, cwd: get().info?.homeDir ?? 'C:\\', title: 'Update Claude Code', run }
+        set((s) => ({ tabs: [...s.tabs, tab] }))
+        get().splitPane('right', tab.id)
+      })
     },
     runInTerminal: (title, run) => {
       if (POPOUT_TAB) return

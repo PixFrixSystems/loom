@@ -684,6 +684,8 @@ export interface LoginState {
   url?: string
   /** Why it failed */
   message?: string
+  /** It failed because the Claude Code on this PC is (most likely) too old */
+  outdated?: boolean
 }
 
 export interface AuthStatus {
@@ -695,6 +697,12 @@ export interface AuthStatus {
   method?: string
   /** No Claude Code program on this PC to ask */
   missing?: boolean
+  /** The Claude Code on this PC is too old to have what Loom asks it for */
+  outdated?: boolean
+  /** Its version, when it said, for the outdated note */
+  version?: string
+  /** The program Loom asked */
+  program?: string
   error?: string
 }
 

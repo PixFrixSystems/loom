@@ -82,7 +82,7 @@ import { listTrash, purgeTrash, restoreChat, trashChat } from './chatTrash'
 import { closeRemote, setupRemote } from './remote'
 import { closeTeams, setupTeams } from './team'
 import { githubSign, serviceAccount, setupAccounts } from './accounts'
-import { cancelLogin, loginState, startLogin, submitLoginCode } from './login'
+import { cancelLogin, loginState, loginTooOld, startLogin, submitLoginCode } from './login'
 import { emptyState, flushBounds, flushState, loadBounds, loadState, saveBounds, saveState } from './state'
 
 const isDev = !app.isPackaged && !!process.env.ELECTRON_RENDERER_URL
@@ -496,7 +496,11 @@ function registerIpc(): void {
   // The other accounts this PC is signed in to: GitHub, Cloudflare, Vercel.
   ipcMain.handle('accounts:get', (_e, id: ServiceId, force?: boolean) => serviceAccount(id, force === true))
   ipcMain.handle('accounts:github', (_e, what: 'in' | 'out', login?: string) => githubSign(what === 'out' ? 'out' : 'in', login))
-  ipcMain.handle('login:start', () => startLogin(claudeProgram(settings()), accountChanged))
+  ipcMain.handle('login:start', async () => {
+    // An older Claude Code has no `auth login` to run: say so instead of starting it.
+    if ((await claudeAuthStatus(settings())).outdated) return loginTooOld()
+    return startLogin(claudeProgram(settings()), accountChanged)
+  })
   ipcMain.handle('login:state', () => loginState())
   ipcMain.on('login:code', (_e, code: string) => submitLoginCode(code))
   ipcMain.on('login:cancel', () => cancelLogin())

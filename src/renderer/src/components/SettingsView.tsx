@@ -1,4 +1,4 @@
-import { Bell, BellRing, CircleUser, Info, Keyboard, LogIn, LogOut, MessagesSquare, Play, RefreshCw, RotateCcw, Smartphone, SquareTerminal, Trash2, Undo2, Users } from 'lucide-react'
+import { Bell, BellRing, CircleUser, Download, Info, Keyboard, LogIn, LogOut, MessagesSquare, Play, RefreshCw, RotateCcw, Smartphone, SquareTerminal, Trash2, Undo2, Users } from 'lucide-react'
 import { comboOf, keysOf, SHORTCUTS, whyNot, type KeyChoices, type ShortcutId } from '../lib/keys'
 import { DEFAULT_VOLUME, playTone, TONES } from '../lib/tones'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -36,6 +36,13 @@ function AccountRow(): ReactNode {
   useEffect(() => {
     void check()
   }, [])
+  // Claude Code being updated or installed again: look every few seconds, so this row moves on by itself.
+  const broken = !!auth && (auth.outdated || (!!auth.error && !auth.loggedIn))
+  useEffect(() => {
+    if (!broken) return
+    const t = setInterval(() => void check(), 4000)
+    return () => clearInterval(t)
+  }, [broken])
 
   const signOut = async (): Promise<boolean> => {
     setBusy('out')
@@ -52,9 +59,13 @@ function AccountRow(): ReactNode {
       ? 'Checking the sign-in on this PC…'
       : auth.missing
         ? "Claude Code isn't installed on this PC, so there is no account yet. Get started below installs it."
-        : auth.loggedIn
-          ? `${account(auth)} Chats, plan limits and Claude Code in your terminals all use this account.`
-          : 'Not signed in. Chats need a Claude account.'
+        : auth.outdated
+          ? `The Claude Code on this PC${auth.version ? ` (version ${auth.version})` : ''} is too old for Loom, so it can't sign in or chat. Update it: your sign-in and settings stay.`
+          : auth.loggedIn
+            ? `${account(auth)} Chats, plan limits and Claude Code in your terminals all use this account.`
+            : auth.error
+              ? `Loom couldn't run Claude Code${auth.program ? ` at ${auth.program}` : ''}: ${auth.error.slice(0, 300)} Installing it again usually fixes this.`
+              : 'Not signed in. Chats need a Claude account.'
   return (
     <Row title="Claude" hint={hint}>
       {busy === 'waiting' ? (
@@ -105,6 +116,14 @@ function AccountRow(): ReactNode {
               <LogOut /> Sign out
             </button>
           </>
+        ) : auth?.outdated ? (
+          <button className="btn primary" onClick={() => s.openUpdateTerminal()}>
+            <Download /> Update Claude Code
+          </button>
+        ) : auth?.error ? (
+          <button className="btn primary" onClick={() => s.openInstallTerminal()}>
+            <Download /> Install Claude Code again
+          </button>
         ) : auth && !auth.missing ? (
           <button className="btn primary" disabled={busy === 'out'} onClick={signIn}>
             <LogIn /> Sign in
