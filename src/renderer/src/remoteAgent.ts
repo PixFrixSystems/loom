@@ -509,7 +509,7 @@ function askAboutLinks(): void {
   void s
     .ask({
       title: `Link ${next.name} to Loom?`,
-      body: 'It scanned the code on this PC. Check that its screen shows these digits. A linked phone can read your chats, send messages and approve what Claude asks to run.',
+      body: 'It scanned the code on this PC. Check that its screen shows these digits. A linked phone can read your chats, send messages, approve what Claude asks to run, run your dev servers and commit and push your changes.',
       code: next.code,
       linkRequest: next.id,
       choices: [

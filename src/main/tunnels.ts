@@ -24,9 +24,16 @@ const tunnels = new Map<string, Tunnel>()
 /** Links that failed lately: they stay on show for half a minute, so the reason can be read. */
 const failures = new Map<string, TunnelInfo>()
 
+/** Told of every change, for the phones */
+const listeners: ((list: TunnelInfo[]) => void)[] = []
+export function onTunnelsChanged(cb: (list: TunnelInfo[]) => void): void {
+  listeners.push(cb)
+}
+
 function send(): void {
   const list = listTunnels()
   for (const w of BrowserWindow.getAllWindows()) if (!w.webContents.isDestroyed()) w.webContents.send('tunnel:update', list)
+  for (const cb of listeners) cb(list)
 }
 
 /** Every link open or on its way, and the ones that failed lately (with why). */

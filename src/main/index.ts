@@ -732,7 +732,7 @@ app.whenReady().then(() => {
   lockDownPreviews()
   setupPopouts({ main: () => win, quitting: () => quitting, options: windowOptions, load: loadRenderer, guard: guardNavigation })
   createWindow()
-  setupRemote({ main: () => win })
+  setupRemote({ main: () => win, projects: () => state.projects.map((p) => ({ id: p.id, name: p.name, path: p.path })), settings })
   setupTeams({ projects: () => state.projects.map((p) => ({ id: p.id, name: p.name, path: p.path })), settings })
   setupAccounts({ projects: () => state.projects.map((p) => p.path) })
   setupUpdates({ confirm: () => confirmLoss('Restarting', 'Restart now', 'Later') })

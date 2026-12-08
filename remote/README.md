@@ -10,7 +10,7 @@ The page a linked phone opens, the relay that connects it to Loom on the PC, and
 | `../src/shared/remote.ts` | The messages and the encryption, shared with Loom itself |
 | `../src/shared/team.ts` | What the Looms of a team say to each other |
 
-Loom's side is `src/main/remote.ts` (the connection, the linked phones, what a phone may ask for) and `src/renderer/src/remoteAgent.ts` (what a window sends a phone about the chats it shows).
+Loom's side is `src/main/remote.ts` (the connection, the linked phones, what a phone may ask for), `src/main/remoteWork.ts` (a phone's dev servers and git) and `src/renderer/src/remoteAgent.ts` (what a window sends a phone about the chats it shows).
 
 ## How it works
 
@@ -58,6 +58,8 @@ npm run remote:deploy
 
 The page and Loom have to speak the same version of the protocol (`REMOTE_VERSION` in `src/shared/remote.ts`); linking refuses a pair that doesn't. When that number changes, deploy the Worker and release Loom together.
 
+Smaller additions keep the version and are named instead in the `can` list Loom sends when a phone connects: `images` (pictures sent with a message), `servers` (a project's dev servers: run, stop, restart, read the output, open a public link) and `git` (changes, diffs, commit, fetch, pull, push, merge or rebase, history). The page only offers what the Loom it reached says it can do, so a page deployed ahead of a Loom update stays usable. The PC answers the dev server and git requests in `src/main/remoteWork.ts`, and a phone only ever names what Loom listed for it (a project, a server, a changed file, a commit), never a folder or a command.
+
 ## What the Free plan allows
 
-Per day: 100,000 Worker requests, 100,000 Durable Object requests (incoming WebSocket messages count 20 to 1) and 13,000 GB-seconds of Durable Object time. A room only uses time while messages flow, about 0.13 GB-seconds per second, so the daily allowance is roughly 28 hours of phones actively watching chats, summed over every Loom user. Past that, requests fail until midnight UTC; the Workers Paid plan ($5 a month) lifts the limits.
+Per day: 100,000 Worker requests, 100,000 Durable Object requests (incoming WebSocket messages count 20 to 1) and 13,000 GB-seconds of Durable Object time. A room only uses time while messages flow, about 0.13 GB-seconds per second, so the daily allowance is roughly 28 hours of phones actively watching chats, summed over every Loom user. A phone reading a dev server's output counts the same while the server prints (its output goes out in batches, at most about one a second, and stops while the page is in the background); the Git screen asks for the changes again every 15 seconds while it is in front. Past that, requests fail until midnight UTC; the Workers Paid plan ($5 a month) lifts the limits.

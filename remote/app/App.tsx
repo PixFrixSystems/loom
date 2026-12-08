@@ -7,8 +7,9 @@ import { Ask } from './Asks'
 import { prepare, type Attached } from './images'
 import { LinkScreen, Wordmark } from './LinkPage'
 import { Picks } from './Picks'
-import { go, useApp, type PhoneChat } from './state'
+import { go, hrefOf, useApp, type PhoneChat, type ProjectTab } from './state'
 import { LiveThought, Markdown, Step, useTick } from './Steps'
+import { CommitScreen, DiffScreen, GitTab, LogScreen, RunningSection, ServersTab } from './Work'
 
 /** A project's mark: its own icon when Loom found one, else its initial on its colour. */
 function Tile({ project }: { project: RemoteProject | null | undefined }): ReactNode {
@@ -248,6 +249,7 @@ function HomeScreen(): ReactNode {
                 <p className="hint">No chats are open in Loom right now. Pick a project to continue one of its chats or start a new one.</p>
               )}
             </section>
+            <RunningSection />
             <section className="group">
               <h2>Projects</h2>
               {!projects.length ? <p className="hint">Loom has no projects yet. Add a project folder on your PC.</p> : null}
@@ -299,8 +301,39 @@ function HomeScreen(): ReactNode {
   )
 }
 
-/** One project: start a chat, the chats it has open in Loom, and the ones in its history. */
-function ProjectScreen({ id }: { id: string }): ReactNode {
+const TABS: { tab: ProjectTab; name: string; needs?: string }[] = [
+  { tab: 'chats', name: 'Chats' },
+  { tab: 'servers', name: 'Dev servers', needs: 'servers' },
+  { tab: 'git', name: 'Git', needs: 'git' }
+]
+
+/** A project's chats, dev servers and git, side by side. Switching swaps the screen, so Back leaves the project. */
+function ProjectTabs({ id, tab }: { id: string; tab: ProjectTab }): ReactNode {
+  const can = useApp((s) => s.can)
+  const tabs = TABS.filter((t) => !t.needs || can.includes(t.needs))
+  if (tabs.length < 2) return null
+  return (
+    <nav className="tabs" aria-label="In this project">
+      {tabs.map((t) => (
+        <a
+          key={t.tab}
+          className="tab"
+          href={hrefOf({ at: 'project', id, tab: t.tab })}
+          aria-current={t.tab === tab ? 'page' : undefined}
+          onClick={(e) => {
+            e.preventDefault()
+            if (t.tab !== tab) go({ at: 'project', id, tab: t.tab }, true)
+          }}
+        >
+          {t.name}
+        </a>
+      ))}
+    </nav>
+  )
+}
+
+/** One project: its chats (start one, the ones open in Loom, the ones in its history), its dev servers, its git. */
+function ProjectScreen({ id, tab }: { id: string; tab: ProjectTab }): ReactNode {
   const list = useApp((s) => s.list)
   const saved = useApp((s) => s.saved[id])
   const opening = useApp((s) => s.opening)
@@ -311,6 +344,8 @@ function ProjectScreen({ id }: { id: string }): ReactNode {
   const open = (list?.chats ?? []).filter((c) => c.projectId === id).sort(byUrgency)
   const busy = !!opening && !opening.failed
   const off = conn !== 'online'
+  const can = useApp((s) => s.can)
+  const needs = TABS.find((t) => t.tab === tab)?.needs
 
   return (
     <div className="screen">
@@ -324,11 +359,18 @@ function ProjectScreen({ id }: { id: string }): ReactNode {
         </div>
       </header>
       <ConnBanner />
+      <ProjectTabs id={id} tab={tab} />
       <main className="list">
         {list && !project ? (
           <p className="empty">
             This project is no longer in Loom. <a href="#/">Back to your projects</a>
           </p>
+        ) : needs && !can.includes(needs) ? (
+          <p className="empty">{off ? 'This shows once the phone reaches your PC.' : 'The Loom on your PC is too old for this. Update it, then try again.'}</p>
+        ) : tab === 'servers' ? (
+          <ServersTab id={id} />
+        ) : tab === 'git' ? (
+          <GitTab id={id} />
         ) : (
           <>
             <div className="project-actions">
@@ -556,7 +598,7 @@ function ChatScreen({ tabId }: { tabId: string }): ReactNode {
   return (
     <div className="screen">
       <header className="bar">
-        <a className="back" href={project ? `#/p/${encodeURIComponent(project.id)}` : '#/'} aria-label={project ? `Back to ${project.name}` : 'Back to your projects'}>
+        <a className="back" href={project ? hrefOf({ at: 'project', id: project.id, tab: 'chats' }) : '#/'} aria-label={project ? `Back to ${project.name}` : 'Back to your projects'}>
           <ChevronLeft />
         </a>
         <div className="bar-title">
@@ -642,6 +684,9 @@ export function App(): ReactNode {
   if (phase === 'starting') return null
   if (phase !== 'linked') return <LinkScreen />
   if (route.at === 'chat') return <ChatScreen key={route.tabId} tabId={route.tabId} />
-  if (route.at === 'project') return <ProjectScreen key={route.id} id={route.id} />
+  if (route.at === 'project') return <ProjectScreen key={route.id} id={route.id} tab={route.tab} />
+  if (route.at === 'log') return <LogScreen key={route.serverId} serverId={route.serverId} />
+  if (route.at === 'commit') return <CommitScreen key={route.hash} id={route.id} hash={route.hash} />
+  if (route.at === 'diff') return <DiffScreen key={`${route.commit ?? ''}:${route.path}`} id={route.id} path={route.path} commit={route.commit} />
   return <HomeScreen />
 }

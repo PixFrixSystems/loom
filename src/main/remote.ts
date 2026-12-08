@@ -9,7 +9,8 @@ import { app, BrowserWindow, ipcMain, powerMonitor, safeStorage } from 'electron
 import { promises as fs, readFileSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { join } from 'node:path'
-import type { EffortLevel, PermissionResponse } from '@shared/types'
+import type { EffortLevel, LoomSettings, PermissionResponse } from '@shared/types'
+import { phoneWork, setupRemoteWork, WORK_KINDS, type WorkPhone } from './remoteWork'
 import {
   b64u,
   aesKey,
@@ -42,6 +43,7 @@ import {
   type PairDown,
   type PairUp,
   type PhoneAction,
+  type PhoneWork,
   type RelayData,
   type RelayNotice,
   type RemoteImage,
@@ -95,6 +97,8 @@ interface Session {
   /** The chat this phone has open */
   watching: string | null
   chain: Promise<void>
+  /** Its dev servers and git, answered by remoteWork */
+  work: WorkPhone
 }
 
 interface SavedFile {
@@ -109,12 +113,14 @@ interface SavedFile {
 
 interface Deps {
   main: () => BrowserWindow | null
+  projects: () => { id: string; name: string; path: string }[]
+  settings: () => LoomSettings
 }
 
 const ADDRESS = (process.env.LOOM_REMOTE_URL || REMOTE_ADDRESS).replace(/\/+$/, '')
 const file = (): string => join(app.getPath('userData'), 'remote.json')
 
-let deps: Deps = { main: () => null }
+let deps: Deps | null = null
 let cfg: Config = { enabled: false, room: '', roomKey: '', devices: [] }
 let ws: WebSocket | null = null
 let relay: RemoteStatus['relay'] = 'off'
@@ -482,13 +488,21 @@ async function onDeviceData(from: string, sealed: string): Promise<void> {
   if (!msg || typeof msg !== 'object') return
   if ('t' in msg) {
     if (msg.t !== 'hi' || typeof msg.nonce !== 'string' || msg.nonce.length > 64) return
-    const s: Session = { device, sid: randomId(), out: 0, seen: -1, watching: null, chain: Promise.resolve() }
+    const s: Session = {
+      device,
+      sid: randomId(),
+      out: 0,
+      seen: -1,
+      watching: null,
+      chain: Promise.resolve(),
+      work: { id: device.id, servers: null, log: null, post: (m) => post(s, m) }
+    }
     const before = sessions.get(from)
     sessions.set(from, s)
     if (before?.watching) watchingChanged()
     device.seenAt = Date.now()
     saveSoon()
-    post(s, { t: 'hello', nonce: msg.nonce, pc: hostname(), version: app.getVersion(), can: ['images'] })
+    post(s, { t: 'hello', nonce: msg.nonce, pc: hostname(), version: app.getVersion(), can: ['images', 'servers', 'git'] })
     return emitStatus()
   }
   const s = sessions.get(from)
@@ -547,7 +561,7 @@ function onPhone(s: Session, m: FromPhone): void {
     case 'list':
       if (lastList) post(s, { t: 'list', list: lastList })
       // The main window answers with the list as it is now.
-      deps.main()?.webContents.send('remote:list-request')
+      deps?.main()?.webContents.send('remote:list-request')
       break
     case 'open':
       if (!isId(m.tabId)) return
@@ -594,6 +608,9 @@ function onPhone(s: Session, m: FromPhone): void {
     case 'set-effort':
       if (isId(m.tabId) && (m.effort === null || EFFORTS.includes(m.effort))) act({ t: 'set-effort', tabId: m.tabId, effort: m.effort })
       break
+    default:
+      // Dev servers and git: the main process's own, answered there.
+      if (WORK_KINDS.has((m as { t: string }).t)) void phoneWork(s.work, m as PhoneWork).catch((e) => console.error('[remote] work', e))
   }
 }
 
@@ -614,6 +631,7 @@ async function removeDevice(id: string): Promise<void> {
 export function setupRemote(d: Deps): void {
   deps = d
   cfg = load()
+  setupRemoteWork({ projects: d.projects, settings: d.settings, phones: () => [...sessions.values()].map((x) => x.work) })
 
   ipcMain.handle('remote:status', () => status())
   ipcMain.handle('remote:enable', (_e, on: boolean) => {

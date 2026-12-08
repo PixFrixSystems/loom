@@ -192,16 +192,22 @@ export function listServers(): ServerInfo[] {
   return [...servers.values()].filter((s) => s.info.status !== 'stopped').map((s) => ({ ...s.info }))
 }
 
-/** Told of every change to the list: public links follow the servers they show. */
-let changed: ((list: ServerInfo[]) => void) | null = null
+/** Told of every change to the list: public links follow the servers they show, and phones see them. */
+const changed: ((list: ServerInfo[]) => void)[] = []
 export function onServersChanged(cb: (list: ServerInfo[]) => void): void {
-  changed = cb
+  changed.push(cb)
+}
+
+/** Told of every piece of output, for a phone that reads a server's log. */
+const output: ((id: string, data: string) => void)[] = []
+export function onServerOutput(cb: (id: string, data: string) => void): void {
+  output.push(cb)
 }
 
 function publish(): void {
   const list = listServers()
   send('server:update', list)
-  changed?.(list)
+  for (const cb of changed) cb(list)
 }
 
 function setInfo(s: Server, patch: Partial<ServerInfo>): void {
@@ -213,6 +219,7 @@ function append(s: Server, data: string): void {
   s.log.push(data)
   s.end += data.length
   send('server:data', s.info.id, data, s.end)
+  for (const cb of output) cb(s.info.id, data)
   if (!s.info.url && s.proc && !s.install) findUrl(s, data)
 }
 

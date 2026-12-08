@@ -22,7 +22,22 @@
 //   id. Every message after that carries the session id and a count that only goes up, so a
 //   message recorded earlier and sent again is turned away, in either direction.
 
-import type { ChatItem, ChatStatus, EffortLevel, PermissionMode, PermissionRequest, PermissionResponse, ThreadColor, UsageSnapshot } from './types'
+import type {
+  ChatItem,
+  ChatStatus,
+  EffortLevel,
+  GitCommit,
+  GitLines,
+  GitOperation,
+  GitPatch,
+  PermissionMode,
+  PermissionRequest,
+  PermissionResponse,
+  ServerStatus,
+  ThreadColor,
+  TunnelInfo,
+  UsageSnapshot
+} from './types'
 
 export const REMOTE_VERSION = 1
 
@@ -175,9 +190,95 @@ export interface TextChange {
   add?: string
 }
 
+// ---------- Dev servers ('servers' in hello's can) ----------
+
+/** Something a project can run, as Loom found it: a package script, Django, docker compose */
+export interface RemoteTarget {
+  id: string
+  /** The script, e.g. "dev" */
+  script: string
+  /** The sub folder it runs in, "" for the project folder */
+  where: string
+  command: string
+}
+
+/** A dev server, with its public link when it has one: a localhost address is no use on a phone. */
+export interface RemoteServer {
+  id: string
+  projectId: string
+  targetId: string
+  script: string
+  where: string
+  command: string
+  status: ServerStatus
+  /** Its address on the PC */
+  url: string | null
+  startedAt: number
+  reason?: string | null
+  needsInstall?: boolean
+  installing?: boolean
+  adopted?: boolean
+  /** The public link: starting, being checked, live, or failed */
+  share?: { state: TunnelInfo['state']; url?: string; error?: string }
+}
+
+// ---------- Git ('git' in hello's can) ----------
+
+export interface RemoteGitFile {
+  /** Relative to the repository, with forward slashes: what the phone names it by */
+  path: string
+  /** M, A, D, R, U (new), ! (conflict) */
+  letter: string
+  /** Some or all of it is staged: a commit takes only what is staged */
+  staged: boolean
+  lines?: GitLines | null
+  from?: string
+}
+
+export interface RemoteGit {
+  branch: string | null
+  upstream: string | null
+  remote: string | null
+  ahead: number
+  behind: number
+  fetchedAt: number | null
+  files: RemoteGitFile[]
+  operation: GitOperation | null
+  stashes: number
+  hasCommits: boolean
+}
+
+/** The answer to a git or server request the phone made: what happened, in words */
+export interface RemoteDone {
+  ok: boolean
+  text: string
+  /** Git's own output, for a closer look */
+  detail?: string
+  /** A pull refused because both sides moved on: merge or rebase decide it */
+  diverged?: boolean
+  /** Commit and push: the commit was made, only the push failed */
+  committed?: boolean  /** A server started: its id, to open its output */
+  serverId?: string
+}
+
 export type ToPhone =
-  /** can: what this Loom takes beyond the first version's messages, such as 'images' with a message */
+  /** can: what this Loom takes beyond the first version's messages: 'images' with a message, 'servers', 'git' */
   | { t: 'hello'; nonce: string; pc: string; version: string; can?: string[] }
+  /** The project's runnable targets and its servers, for a phone looking at them */
+  | { t: 'servers'; projectId: string; targets: RemoteTarget[]; servers: RemoteServer[]; cloudflared: boolean }
+  /** Every server running or on its way, whatever the project: for the first screen */
+  | { t: 'running'; servers: RemoteServer[] }
+  /** A server's output, ANSI colours taken out: the whole tail, or what was added */
+  | { t: 'server-log'; serverId: string; log: TextChange }
+  /** A project's git state; null when it isn't a repository */
+  | { t: 'git'; projectId: string; git: RemoteGit | null }
+  | { t: 'git-patch'; ref: string; patch: GitPatch }
+  | { t: 'git-log'; projectId: string; skip: number; commits: GitCommit[]; more: boolean }
+  | { t: 'git-commit-files'; ref: string; files: { path: string; status: string }[] }
+  /** A commit message Claude wrote, or why it couldn't */
+  | { t: 'git-message'; ref: string; message?: string; error?: string }
+  /** How a request with this ref went */
+  | { t: 'done'; ref: string; done: RemoteDone }
   | { t: 'list'; list: RemoteList }
   /**
    * A chat's steps. reset: these are its latest steps, replacing whatever the phone has.
@@ -218,7 +319,30 @@ export type PhoneAction =
   | { t: 'set-model'; tabId: string; model: string }
   | { t: 'set-effort'; tabId: string; effort: EffortLevel | null }
 
-export type FromPhone = { t: 'list' } | { t: 'open'; tabId: string } | { t: 'close'; tabId: string } | PhoneAction
+/**
+ * Dev servers and git, handled by Loom's main process rather than a window. The phone only ever
+ * names a project, a target, a server or a file Loom listed: never a folder or a command.
+ */
+export type PhoneWork =
+  /** Looks at a project's servers (and keeps getting them as they change); null stops */
+  | { t: 'servers'; projectId: string | null }
+  | { t: 'server-start'; ref: string; projectId: string; targetId: string; install?: boolean }
+  | { t: 'server-stop'; ref: string; serverId: string }
+  | { t: 'server-restart'; ref: string; serverId: string; install?: boolean }
+  /** Reads a server's output as it comes; null stops */
+  | { t: 'server-log'; serverId: string | null }
+  | { t: 'share'; ref: string; serverId: string; on: boolean }
+  /** Asks for a project's git state */
+  | { t: 'git'; projectId: string }
+  | { t: 'git-patch'; ref: string; projectId: string; path: string; commit?: string }
+  | { t: 'git-log'; projectId: string; skip: number }
+  | { t: 'git-commit-files'; ref: string; projectId: string; hash: string }
+  /** Commits everything changed (or what is staged, when something is), then pushes when asked */
+  | { t: 'git-commit'; ref: string; projectId: string; message: string; push?: boolean }
+  | { t: 'git-write'; ref: string; projectId: string }
+  | { t: 'git-sync'; ref: string; projectId: string; what: 'fetch' | 'push' | 'pull' | 'merge' | 'rebase' }
+
+export type FromPhone = { t: 'list' } | { t: 'open'; tabId: string } | { t: 'close'; tabId: string } | PhoneAction | PhoneWork
 
 /** How a phone starts a connection */
 export interface Hi {
