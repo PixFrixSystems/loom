@@ -17,6 +17,26 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: ReleaseNotes[] = [
   {
+    version: '0.1.20',
+    highlights: [
+      {
+        icon: 'github',
+        title: 'Source control that does more',
+        body: 'The Changes panel now says how far you are from the remote and checks it on its own. Switch, create, merge and delete branches, pull with merge or rebase, stash, amend or undo a commit, and finish or call off a merge that stopped on a conflict. History shows what is not pushed yet and loads older commits.'
+      },
+      {
+        icon: 'server',
+        title: 'Dev servers and Git on your phone',
+        body: 'A linked phone can now run, stop and restart a project\'s dev servers, read their output as it comes, and open one through a public link. It can also look at your changes and their diffs, commit (with a message Claude writes, if you like), push, pull and browse the history.'
+      },
+      {
+        icon: 'settings',
+        title: 'An old Claude Code is spotted and updated',
+        body: 'When the Claude Code on your PC is too old for Loom, setup and sign-in say so and offer to update it in one click, instead of failing with an error.'
+      }
+    ]
+  },
+  {
     version: '0.1.19',
     highlights: [
       {
