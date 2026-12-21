@@ -90,6 +90,7 @@ import { mediaInfo, registerMediaScheme, serveMedia } from './media'
 import { closeAllPopouts, setupPopouts } from './popouts'
 import { listTrash, purgeTrash, restoreChat, trashChat } from './chatTrash'
 import { closeRemote, setupRemote } from './remote'
+import { setupInstallCount } from './installCount'
 import { closeTeams, setupTeams } from './team'
 import { githubSign, serviceAccount, setupAccounts } from './accounts'
 import { cancelLogin, loginState, loginTooOld, startLogin, submitLoginCode } from './login'
@@ -732,6 +733,7 @@ app.whenReady().then(() => {
   lockDownPreviews()
   setupPopouts({ main: () => win, quitting: () => quitting, options: windowOptions, load: loadRenderer, guard: guardNavigation })
   createWindow()
+  setupInstallCount(settings)
   setupRemote({ main: () => win, projects: () => state.projects.map((p) => ({ id: p.id, name: p.name, path: p.path })), settings })
   setupTeams({ projects: () => state.projects.map((p) => ({ id: p.id, name: p.name, path: p.path })), settings })
   setupAccounts({ projects: () => state.projects.map((p) => p.path) })

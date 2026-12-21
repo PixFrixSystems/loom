@@ -19,6 +19,7 @@
     "remote:typecheck": "npm run remote:types && tsc --noEmit -p remote/tsconfig.worker.json && tsc --noEmit -p remote/tsconfig.json",
     "remote:build": "vite build --config remote/vite.config.mts",
     "remote:dev": "npm run remote:build && wrangler dev --config remote/wrangler.jsonc --port 8787",
+    "stats": "node scripts/stats.mjs",
     "remote:deploy": "npm run remote:build && wrangler deploy --config remote/wrangler.jsonc"
   },
   "dependencies": {

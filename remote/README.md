@@ -35,6 +35,12 @@ The Worker has a second kind of room, for a team: the Looms of people who work o
 
 Both sides have to speak the same version (`TEAM_VERSION` in `src/shared/team.ts`).
 
+## How many use Loom
+
+Once a day each installed copy of Loom posts `{ id, v }` to `/v1/ping`: a random id it made on its first start and its version (`src/main/installCount.ts`; a copy run from source sends nothing, and Settings, About switches it off). The Worker keeps, in a Durable Object of class `Stats`, a hash of the id for each day it was seen and the day it was first seen, for 400 days. No address, no name, nothing else.
+
+`npm run stats` shows the numbers: users today, in the last 7 and 30 days, versions in use, and each day's users and new installs. It reads them from `/v1/stats` with the key in `remote/.stats-key`, which matches the Worker secret `STATS_KEY` (`npx wrangler secret put STATS_KEY --config remote/wrangler.jsonc`). Neither is in git. For `npm run remote:dev`, the same key goes in `remote/.dev.vars` as `STATS_KEY=...`.
+
 ## Run it locally
 
 ```

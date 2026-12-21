@@ -286,6 +286,11 @@ export interface LoomSettings {
    * On unless false.
    */
   teamTyping?: boolean
+  /**
+   * Whether Loom says once a day that this copy is running (a random id and the version), so the
+   * number of people using it is known. On unless false.
+   */
+  shareUsage?: boolean
   /** The last version whose What's new was shown (or skipped, on a first install) */
   lastSeenVersion?: string
   notifyWhenDone: boolean

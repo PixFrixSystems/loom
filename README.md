@@ -142,7 +142,8 @@ The first launch walks through signing in to Claude, adding projects and choosin
 
 ## Where your code and chats go
 
-- **To Claude, through Claude Code, exactly as with the CLI.** Loom has no account, no analytics and no server of its own for your work.
+- **To Claude, through Claude Code, exactly as with the CLI.** Loom has no account and no server of its own for your work.
+- **Once a day Loom says it is running,** so we know how many people use it: a random number made when it was installed, and its version, sent to remote.loom.baby. Nothing else goes with it (no name, account, projects or chats), and the server keeps only a hash of that number per day, never your address. Settings, About switches it off.
 - **Chat history stays on your PC,** in `~/.claude/projects`, where Claude Code keeps it. Loom's own state (projects, groups, open tabs, settings) is in `%APPDATA%\Loom\loom-state.json`.
 - **GitHub is contacted to check for updates,** and for nothing else.
 - **A linked phone goes through a relay that cannot read it.** What passes between the phone and the PC is sealed with a key only the two hold. The phone's key lives in its browser, where the page can use it but not read it, and on the PC it is encrypted for your Windows account. A linked phone can do what you can in a chat, including approving what Claude asks to run, so remove a lost phone in Settings, Phone access.

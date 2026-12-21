@@ -9,3 +9,6 @@ remote/dist/
 remote/.wrangler/
 .wrangler/
 remote/worker/runtime.d.ts
+# The key that reads the usage numbers, and wrangler dev's local secrets
+remote/.stats-key
+remote/.dev.vars

@@ -10,7 +10,10 @@ import { DurableObject } from 'cloudflare:workers'
 interface Env {
   ROOMS: DurableObjectNamespace<Room>
   TEAMS: DurableObjectNamespace<Team>
+  STATS: DurableObjectNamespace<Stats>
   ASSETS: Fetcher
+  /** The key that reads the numbers at /v1/stats */
+  STATS_KEY?: string
 }
 
 const ID = /^[A-Za-z0-9_-]{22}$/
@@ -375,9 +378,91 @@ export class Team extends DurableObject<Env> {
   }
 }
 
+// ---------- How many use Loom ----------
+// Once a day each copy of Loom says it is running: a random id made on its first start, and its
+// version. Kept here is a hash of that id per day, never an address or anything about the person.
+
+/** How long a day's list is kept */
+const KEEP_DAYS = 400
+const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,4}(?:[-+.][0-9A-Za-z.-]{1,20})?$/
+
+const dayOf = (ms: number): string => new Date(ms).toISOString().slice(0, 10)
+
+export class Stats extends DurableObject<Env> {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env)
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS seen (day TEXT NOT NULL, id TEXT NOT NULL, version TEXT NOT NULL, PRIMARY KEY (day, id))`)
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS installs (id TEXT PRIMARY KEY, first TEXT NOT NULL)`)
+  }
+
+  async ping(id: string, version: string): Promise<void> {
+    const day = dayOf(Date.now())
+    const sql = this.ctx.storage.sql
+    sql.exec('INSERT OR REPLACE INTO seen (day, id, version) VALUES (?, ?, ?)', day, id, version)
+    sql.exec('INSERT OR IGNORE INTO installs (id, first) VALUES (?, ?)', id, day)
+    sql.exec('DELETE FROM seen WHERE day < ?', dayOf(Date.now() - KEEP_DAYS * 86_400_000))
+  }
+
+  async report(days: number): Promise<unknown> {
+    const sql = this.ctx.storage.sql
+    const today = Date.now()
+    const since = (n: number): string => dayOf(today - (n - 1) * 86_400_000)
+    const distinct = (n: number): number => Number(sql.exec('SELECT COUNT(DISTINCT id) AS n FROM seen WHERE day >= ?', since(n)).one().n)
+    const daily = sql
+      .exec(
+        `SELECT s.day AS day, COUNT(*) AS users, SUM(CASE WHEN i.first = s.day THEN 1 ELSE 0 END) AS new
+         FROM seen s JOIN installs i ON i.id = s.id WHERE s.day >= ? GROUP BY s.day ORDER BY s.day DESC`,
+        since(days)
+      )
+      .toArray()
+    const versions = sql
+      .exec('SELECT version, COUNT(DISTINCT id) AS users FROM seen WHERE day >= ? GROUP BY version ORDER BY users DESC', since(7))
+      .toArray()
+    return {
+      today: dayOf(today),
+      activeToday: distinct(1),
+      active7Days: distinct(7),
+      active30Days: distinct(30),
+      installsEver: Number(sql.exec('SELECT COUNT(*) AS n FROM installs').one().n),
+      versions7Days: versions,
+      daily
+    }
+  }
+}
+
+/** The same strings, compared in a time that doesn't depend on where they differ */
+function sameKey(a: string, b: string): boolean {
+  if (a.length !== b.length) return false
+  let diff = 0
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i)
+  return diff === 0
+}
+
+async function usage(request: Request, env: Env, url: URL): Promise<Response> {
+  const stats = env.STATS.get(env.STATS.idFromName('loom'))
+  if (url.pathname === '/v1/ping') {
+    if (request.method !== 'POST') return new Response('Use POST', { status: 405 })
+    // Loom only: a browser page has no business counting itself.
+    if (request.headers.get('Origin') !== null) return new Response('Forbidden', { status: 403 })
+    const body = (await request.json().catch(() => null)) as { id?: unknown; v?: unknown } | null
+    if (!body || typeof body.id !== 'string' || !ID.test(body.id) || typeof body.v !== 'string' || !VERSION.test(body.v)) {
+      return new Response('Bad request', { status: 400 })
+    }
+    await stats.ping((await sha256(`loom-install:${body.id}`)).slice(0, 32), body.v)
+    return new Response(null, { status: 204 })
+  }
+  // The numbers, for whoever holds the key (a Worker secret: npx wrangler secret put STATS_KEY).
+  const key = env.STATS_KEY ?? ''
+  const given = request.headers.get('Authorization')?.replace(/^Bearer /, '') ?? url.searchParams.get('key') ?? ''
+  if (key.length < 20 || !sameKey(given, key)) return new Response('Not found', { status: 404 })
+  const days = Math.min(KEEP_DAYS, Math.max(1, Number(url.searchParams.get('days')) || 30))
+  return Response.json(await stats.report(days), { headers: { 'Cache-Control': 'no-store' } })
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url)
+    if (url.pathname === '/v1/ping' || url.pathname === '/v1/stats') return usage(request, env, url)
     const team = url.pathname.match(/^\/v1\/team\/([A-Za-z0-9_-]{22})$/)?.[1]
     if (team) {
       if (request.headers.get('Upgrade') !== 'websocket') return new Response('This address takes WebSocket connections', { status: 426 })

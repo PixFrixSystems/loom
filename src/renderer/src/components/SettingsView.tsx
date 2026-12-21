@@ -762,6 +762,15 @@ export function SettingsView(): ReactNode {
               Show the steps
             </button>
           </Row>
+          <Row
+            title="Count this copy of Loom"
+            hint="Once a day Loom sends a random number made when it was installed, and its version, so we know how many people use it. Nothing else: no name, account, projects or chats."
+          >
+            <label className="check-row">
+              <input type="checkbox" checked={st.shareUsage !== false} onChange={(e) => update({ shareUsage: e.target.checked })} />
+              <span>Count this copy</span>
+            </label>
+          </Row>
         </section>
       ) : null
       break
