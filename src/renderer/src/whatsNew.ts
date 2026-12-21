@@ -17,6 +17,31 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: ReleaseNotes[] = [
   {
+    version: '0.1.22',
+    highlights: [
+      {
+        icon: 'typing',
+        title: 'Ask anything while Claude works',
+        body: 'A question that has nothing to do with the work, or "how is it going?", is now answered in about a second, while the work goes on untouched. A message meant for the work still goes to it, and gets a reply in words.'
+      },
+      {
+        icon: 'media',
+        title: 'See what Claude sees',
+        body: 'Screenshots Claude takes and pictures it opens now show in the chat while it works, in a row you can scroll. Click one to see it full size.'
+      },
+      {
+        icon: 'done',
+        title: 'Finished work folds away',
+        body: 'With Timeline on Quiet (Settings, Claude), a finished turn becomes one line, such as "Worked for 12m", with the answer under it. Click it to see everything Claude did.'
+      },
+      {
+        icon: 'settings',
+        title: 'Full access that never asks',
+        body: 'Claude Code still stops to ask before some commands in Full access, such as a risky delete. Settings, Claude, "Never ask in Full access" lets Loom allow them for you. It is off until you switch it on.'
+      }
+    ]
+  },
+  {
     version: '0.1.21',
     highlights: [
       {
