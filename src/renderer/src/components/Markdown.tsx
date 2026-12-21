@@ -114,12 +114,15 @@ const REMARK = [remarkGfm]
 const HIGHLIGHT = [[rehypeHighlight, { detect: false, ignoreMissing: true }]] as const
 const NONE: [] = []
 
+/** A line that is only a number and a full stop is an answer ("144."), not a list with nothing in it. */
+const BARE_NUMBER = /^( {0,3}\d{1,9})([.)])[ \t]*$/gm
+
 /** `streaming`: a reply still being written, drawn without syntax colours until it's done. */
 export const Markdown = memo(function Markdown({ text, cwd, streaming = false }: { text: string; cwd: string; streaming?: boolean }): ReactNode {
   return (
     <div className="md selectable">
       <ReactMarkdown remarkPlugins={REMARK} rehypePlugins={streaming ? NONE : (HIGHLIGHT as never)} components={componentsFor(cwd)}>
-        {text}
+        {streaming || text.includes('```') ? text : text.replace(BARE_NUMBER, '$1\\$2')}
       </ReactMarkdown>
     </div>
   )
