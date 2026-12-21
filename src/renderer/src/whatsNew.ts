@@ -17,6 +17,31 @@ export interface ReleaseNotes {
 
 export const RELEASE_NOTES: ReleaseNotes[] = [
   {
+    version: '0.1.21',
+    highlights: [
+      {
+        icon: 'model',
+        title: 'Opus 5.6 and Sonnet 5.6',
+        body: 'Both are in the model menu of every chat, and in Settings as the model for new chats.'
+      },
+      {
+        icon: 'typing',
+        title: 'Claude answers while it works',
+        body: 'Write to Claude in the middle of a long command and it answers within seconds, instead of after the command. The command moves to the background and keeps running, and Claude picks up its result when it ends.'
+      },
+      {
+        icon: 'done',
+        title: 'A timeline that is really quiet',
+        body: 'With Timeline on Quiet (Settings, Claude), finished steps fold into one line, such as "Ran 3 commands, edited 2 files", and commands and edits stay closed. Click a line to see its steps.'
+      },
+      {
+        icon: 'settings',
+        title: 'Loom now counts how many use it',
+        body: 'Once a day Loom sends a random number made when it was installed, and its version, so we know how many people use it. Nothing else goes with it: no name, account, projects or chats. Settings, About switches it off.'
+      }
+    ]
+  },
+  {
     version: '0.1.20',
     highlights: [
       {
