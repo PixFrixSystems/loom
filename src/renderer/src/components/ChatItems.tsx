@@ -155,6 +155,104 @@ function DiffView({ before, after }: { before: string; after: string }): ReactNo
   )
 }
 
+/** One picture of a step. Its thumbnail is asked for once it comes into view; one that is gone leaves no hole. */
+function StepThumb({ image, label, onOpen }: { image: ImagePreview; label: string; onOpen: () => void }): ReactNode {
+  const [thumb, setThumb] = useState<string | null | undefined>(image.thumb ?? undefined)
+  const el = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (image.thumb || !image.ref || !el.current) return
+    let gone = false
+    const seen = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return
+        seen.disconnect()
+        void window.loom.thumbImage(image.ref!).then(
+          (url) => !gone && setThumb(url),
+          () => !gone && setThumb(null)
+        )
+      },
+      { rootMargin: '400px' }
+    )
+    seen.observe(el.current)
+    return () => {
+      gone = true
+      seen.disconnect()
+    }
+  }, [image.ref, image.thumb])
+  if (thumb === null) return null
+  return (
+    <button ref={el} className="bubble-thumb step-thumb" title="Open the picture" aria-label={label} onClick={onOpen}>
+      {thumb ? <img src={thumb} alt="" draggable={false} decoding="async" /> : <ImageIcon />}
+    </button>
+  )
+}
+
+/**
+ * What Claude looked at, screenshots it took and pictures it opened, in one row that scrolls
+ * sideways and fades where there is more. A picture that arrives while you watch comes into view.
+ */
+function StepImages({ images }: { images: ImagePreview[] }): ReactNode {
+  const row = useRef<HTMLDivElement>(null)
+  const had = useRef(images.length)
+  /** Keeping the end in view, through the pictures taking their width, until you scroll the row yourself */
+  const follow = useRef(false)
+  const [more, setMore] = useState({ left: false, right: false })
+  const measure = (): void => {
+    const el = row.current
+    if (!el) return
+    const left = el.scrollLeft > 4
+    const right = el.scrollWidth - el.clientWidth - el.scrollLeft > 4
+    setMore((m) => (m.left === left && m.right === right ? m : { left, right }))
+  }
+  useEffect(() => {
+    const el = row.current
+    if (!el) return
+    if (images.length > had.current) follow.current = true
+    had.current = images.length
+    const ro = new ResizeObserver(() => {
+      if (follow.current) el.scrollLeft = el.scrollWidth
+      measure()
+    })
+    ro.observe(el)
+    // The pictures take their own width once they are drawn.
+    for (const child of el.children) ro.observe(child)
+    return () => ro.disconnect()
+  }, [images.length])
+  return (
+    <div
+      ref={row}
+      className={`step-thumbs${more.left ? ' more-left' : ''}${more.right ? ' more-right' : ''}`}
+      onScroll={measure}
+      onWheel={() => (follow.current = false)}
+      onPointerDown={() => (follow.current = false)}
+    >
+      {images.map((image, i) => (
+        <StepThumb
+          key={`${i}:${image.ref ?? ''}`}
+          image={image}
+          label={`Open picture ${i + 1} of ${images.length}`}
+          onOpen={() => useStore.getState().set({ viewer: { images, index: i } })}
+        />
+      ))}
+    </div>
+  )
+}
+
+/** The quiet timeline's line for the pictures Claude looked at in a run of steps, with the pictures under it. */
+export function PictureFold({ items }: { items: ChatItem[] }): ReactNode {
+  const [open, setOpen] = useState(true)
+  const images = items.flatMap((i) => (i.kind === 'tool' && i.images) || [])
+  return (
+    <div className={`tool step-fold${open ? ' open' : ''}`}>
+      <button className="tool-head" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="tool-summary">Viewed {count(images.length, 'picture')}</span>
+        <ChevronRight className="tool-chev" />
+      </button>
+      {open ? <StepImages images={images} /> : null}
+    </div>
+  )
+}
+
 export const ToolRow = memo(function ToolRow({ item }: { item: ToolItem }): ReactNode {
   const [open, setOpen] = useState<boolean | null>(null)
   const openAtFirst = useStore((st) => st.settings.timeline !== 'quiet') && OPEN_BY_DEFAULT.has(item.name)
@@ -194,6 +292,7 @@ export const ToolRow = memo(function ToolRow({ item }: { item: ToolItem }): Reac
         </button>
         {running ? <BackgroundButton item={item} /> : null}
       </div>
+      {item.images ? <StepImages images={item.images} /> : null}
       {isOpen ? (
         <div className="io">
           {item.detail ? <IoRow label="IN" text={item.detail} lines={3} copy /> : null}

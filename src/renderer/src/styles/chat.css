@@ -1124,6 +1124,56 @@
   color: var(--text);
 }
 
+/* What Claude looked at in a step: screenshots and pictures, in one row under the step's line. The
+   row keeps its height while the thumbnails are made, so nothing moves when they arrive. */
+.step-thumbs {
+  --fade-left: 0px;
+  --fade-right: 0px;
+  display: flex;
+  gap: 6px;
+  margin: 6px 0 2px;
+  padding-bottom: 6px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  mask-image: linear-gradient(to right, transparent, #000 var(--fade-left), #000 calc(100% - var(--fade-right)), transparent);
+}
+
+.step-thumbs.more-left {
+  --fade-left: 36px;
+}
+
+.step-thumbs.more-right {
+  --fade-right: 36px;
+}
+
+/* The scrollbar keeps its room and shows with the pointer on the row */
+.step-thumbs::-webkit-scrollbar {
+  height: 6px;
+}
+
+.step-thumbs::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.step-thumbs::-webkit-scrollbar-thumb {
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+}
+
+.step-thumbs:hover::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.step-thumb {
+  flex: none;
+  height: 104px;
+}
+
+.step-thumb img {
+  max-width: 300px;
+}
+
 /* Wells: tool output, diffs and code sit inset, darker than the pane. Where the rows inside have
    a fill of their own, the outline is drawn over them. */
 .io {

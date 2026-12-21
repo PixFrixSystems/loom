@@ -1,5 +1,5 @@
-// Images people attached to their messages. The renderer gets small thumbnails; the full image
-// stays here and is fetched when someone opens it.
+// Images people attached to their messages, and the ones Claude looked at in its steps. The renderer
+// gets small thumbnails; the full image stays here and is fetched when someone opens it.
 
 import { nativeImage, type NativeImage } from 'electron'
 import { createHash } from 'node:crypto'
@@ -10,35 +10,56 @@ const THUMB_SIDE = 400
 const MAX_THUMBS = 300
 /** New thumbnails made on the spot by fillThumbnails; the rest wait for finishThumbnails. */
 const SYNC_THUMBS = 4
-/** Base64 characters kept for full-size viewing, oldest dropped first. */
-const MAX_KEPT = 200 * 1024 * 1024
+interface Pool {
+  items: Map<string, { mediaType: string; data: string }>
+  size: number
+  /** Base64 characters kept for full-size viewing, oldest dropped first */
+  max: number
+}
+/** What people attached, and what Claude looked at: a chat can hold hundreds of screenshots, which must not push out the first kind. */
+const attached: Pool = { items: new Map(), size: 0, max: 200 * 1024 * 1024 }
+const looked: Pool = { items: new Map(), size: 0, max: 150 * 1024 * 1024 }
 
-const kept = new Map<string, { mediaType: string; data: string }>()
-let keptSize = 0
+const find = (ref: string): { mediaType: string; data: string } | undefined => attached.items.get(ref) ?? looked.items.get(ref)
 
-/** Remembers an attached image and returns a reference to it. The same image always gets the same one. */
-export function keepImage(mediaType: string, data: string): string {
+/** Remembers an image and returns a reference to it. The same image always gets the same one. */
+export function keepImage(mediaType: string, data: string, step = false): string {
+  const pool = step ? looked : attached
   const ref = createHash('sha1').update(data).digest('hex')
-  if (kept.has(ref)) {
+  const known = pool.items.get(ref)
+  if (known) {
     // Most recently used goes to the back of the line.
-    const v = kept.get(ref)!
-    kept.delete(ref)
-    kept.set(ref, v)
+    pool.items.delete(ref)
+    pool.items.set(ref, known)
     return ref
   }
-  kept.set(ref, { mediaType, data })
-  keptSize += data.length
-  while (keptSize > MAX_KEPT && kept.size > 1) {
-    const [oldest, v] = kept.entries().next().value as [string, { data: string }]
-    kept.delete(oldest)
-    keptSize -= v.data.length
+  pool.items.set(ref, { mediaType, data })
+  pool.size += data.length
+  while (pool.size > pool.max && pool.items.size > 1) {
+    const [oldest, v] = pool.items.entries().next().value as [string, { data: string }]
+    pool.items.delete(oldest)
+    pool.size -= v.data.length
   }
   return ref
 }
 
 export function fullImage(ref: string): string | null {
-  const v = kept.get(ref)
+  const v = find(ref)
   return v ? `data:${v.mediaType};base64,${v.data}` : null
+}
+
+let line: Promise<unknown> = Promise.resolve()
+
+/** A step's thumbnail, made when the step is on screen: one at a time, so a run of them doesn't hold up the windows. */
+export function thumbnailFor(ref: string): Promise<string | null> {
+  const next = line.then(async () => {
+    const thumb = cachedThumbnail(ref)
+    if (thumb !== undefined) return thumb
+    await new Promise((resolve) => setImmediate(resolve))
+    return makeThumbnail(ref)
+  })
+  line = next.catch(() => undefined)
+  return next
 }
 
 const thumbs = new Map<string, string | null>()
@@ -61,7 +82,7 @@ function seeThrough(img: NativeImage): boolean {
 }
 
 function makeThumbnail(ref: string): string | null {
-  const v = kept.get(ref)
+  const v = find(ref)
   if (!v) return null
   let out: string | null = null
   const img = nativeImage.createFromBuffer(Buffer.from(v.data, 'base64'))

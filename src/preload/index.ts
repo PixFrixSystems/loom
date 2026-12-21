@@ -199,6 +199,7 @@ const api = {
   pickIcon: (title?: string): Promise<string | null> => ipcRenderer.invoke('project:pickIcon', title),
   readIcon: (path: string): Promise<string | null> => ipcRenderer.invoke('icon:read', path),
   fullImage: (ref: string): Promise<string | null> => ipcRenderer.invoke('image:full', ref),
+  thumbImage: (ref: string): Promise<string | null> => ipcRenderer.invoke('image:thumb', ref),
   getUsage: (force?: boolean): Promise<UsageSnapshot | null> => ipcRenderer.invoke('usage:get', force),
   /** The models the signed-in account can use, whenever Loom asks Claude Code again */
   onModels: (cb: (models: ModelOption[]) => void): (() => void) => {

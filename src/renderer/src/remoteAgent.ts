@@ -35,7 +35,8 @@ function forPhone(item: ChatItem): ChatItem {
       return {
         ...item,
         detail: cut(item.detail, TEXT_MAX),
-        result: cut(item.result, TEXT_MAX),
+        result: cut(item.result, TEXT_MAX) || (item.images ? '[image]' : item.result),
+        images: undefined,
         diff: item.diff ? { before: cut(item.diff.before, TEXT_MAX), after: cut(item.diff.after, TEXT_MAX) } : undefined
       }
     case 'user':

@@ -67,7 +67,7 @@ import {
   gitUnstage
 } from './git'
 import { detectProjectIcon, iconDataUrl } from './icons'
-import { finishThumbnails, fullImage } from './images'
+import { finishThumbnails, fullImage, thumbnailFor } from './images'
 import { forgetUsage, lastUsage, refreshUsage } from './usage'
 import { configFiles, createEntry, dirsExist, fileMtime, gitStatus, listDir, listProjectFiles, listSubfolders, readTextFile, renameEntry, writeTextFile } from './files'
 import { createTerminal, killAllTerminals, killTerminal, resizeTerminal, writeTerminal } from './pty'
@@ -636,6 +636,7 @@ function registerIpc(): void {
   })
   ipcMain.handle('icon:read', (_e, path: string) => iconDataUrl(path))
   ipcMain.handle('image:full', (_e, ref: string) => fullImage(ref))
+  ipcMain.handle('image:thumb', (_e, ref: string) => thumbnailFor(String(ref)))
   ipcMain.handle('project:pickIcon', async (_e, title?: string) => {
     if (!win) return null
     const r = await dialog.showOpenDialog(win, {

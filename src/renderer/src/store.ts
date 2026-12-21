@@ -1858,7 +1858,7 @@ export const useStore = create<Store>((set, get) => {
             for (let i = items.length - 1; i >= 0; i--) {
               const it = items[i]
               if (it.kind === 'tool' && it.id === ev.toolUseId) {
-                items[i] = { ...it, result: ev.result, isError: ev.isError, status: ev.isError ? 'error' : 'done', ms: ev.ms ?? it.ms }
+                items[i] = { ...it, result: ev.result, isError: ev.isError, status: ev.isError ? 'error' : 'done', ms: ev.ms ?? it.ms, ...(ev.images ? { images: ev.images } : {}) }
                 break
               }
             }

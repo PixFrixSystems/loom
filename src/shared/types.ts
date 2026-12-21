@@ -444,6 +444,8 @@ export type ChatItem =
       startedAt?: number
       /** How long it took, once finished */
       ms?: number
+      /** Pictures Claude looked at in this step; their thumbnails are made when the step is on screen */
+      images?: ImagePreview[]
     }
   | { kind: 'note'; id: string; text: string; tone: 'info' | 'error' | 'summary'; detail?: string; ts?: string }
   /** The end of a turn: how long Claude worked on it, and whether it was stopped or failed */
@@ -511,7 +513,7 @@ export interface ContextInfo {
 
 export type ChatEvent =
   | { type: 'items'; items: ChatItem[] }
-  | { type: 'tool-result'; toolUseId: string; result: string; isError: boolean; ms?: number }
+  | { type: 'tool-result'; toolUseId: string; result: string; isError: boolean; ms?: number; images?: ImagePreview[] }
   | { type: 'partial'; text: string }
   /** The sub-agents and background tasks running in this chat right now */
   | { type: 'tasks'; tasks: AgentTask[] }

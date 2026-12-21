@@ -4,7 +4,7 @@ import type { AgentTask, ChatItem, ChatTab } from '@shared/types'
 import { normPath, relPath, shortPath } from '../lib/paths'
 import { EMPTY_CHAT, modelName, POPOUT_TAB, teamRole, useLive, useStore } from '../store'
 import { AgentsButton, AgentTasks } from './AgentTasks'
-import { ChatItemView, ChatTabContext, folds, LiveThinking, rise, StepFold, timelineClass, useArrivals } from './ChatItems'
+import { ChatItemView, ChatTabContext, folds, LiveThinking, PictureFold, rise, StepFold, timelineClass, useArrivals } from './ChatItems'
 import { Composer, composers } from './Composer'
 import { Markdown } from './Markdown'
 import { PermissionCard } from './PermissionCard'
@@ -18,17 +18,22 @@ interface Row {
 }
 
 /**
- * The quiet timeline: steps in a row become one line, with the ones still running under it. A
- * step on its own keeps its own line, which is just as short and says more.
+ * The quiet timeline: steps in a row become one line, then one for the pictures Claude looked at
+ * among them, then the steps still running. A step on its own keeps its own line, which is just as
+ * short and says more.
  */
 function foldRows(rows: Row[]): (Row | Row[])[] {
   const out: (Row | Row[])[] = []
   let run: Row[] = []
   const flush = (): void => {
     const live = run.filter((r) => r.item.kind === 'tool' && r.item.status === 'running')
-    const over = run.filter((r) => !live.includes(r))
+    const seen = run.filter((r) => hasPictures(r.item))
+    let over = run.filter((r) => !live.includes(r) && !seen.includes(r))
+    // Thoughts between two pictures say nothing by themselves.
+    if (seen.length && over.every((r) => r.item.kind === 'thinking')) over = []
     if (over.length > 1) out.push(over)
     else out.push(...over)
+    if (seen.length) out.push(seen)
     out.push(...live)
     run = []
   }
@@ -43,6 +48,7 @@ function foldRows(rows: Row[]): (Row | Row[])[] {
   return out
 }
 
+const hasPictures = (item: ChatItem): boolean => item.kind === 'tool' && !!item.images?.length
 const PAGE = 200
 /** The pinned band's height: a message of yours ending above this line is out of view, under the band. */
 const PIN_COVER = 42
@@ -390,6 +396,17 @@ export function ChatView({ tab, active, visible: shown = active }: { tab: ChatTa
   )
   const foldLine = (run: Row[]): ReactNode => {
     const id = run[0].item.id
+    if (hasPictures(run[0].item)) {
+      return (
+        <Fragment key={id}>
+          <div className="tl tl-tool tl-fold">
+            <PictureFold items={run.map((r) => r.item)} />
+            <HoverTime ts={run[run.length - 1].item.ts} />
+          </div>
+          {agentsRow(run.flatMap((r) => agentsAfter.get(r.item.id) ?? []))}
+        </Fragment>
+      )
+    }
     const open = unfolded.has(id)
     return (
       <Fragment key={id}>

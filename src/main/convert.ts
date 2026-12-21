@@ -128,13 +128,31 @@ function serverName(id: string): string {
   return id.slice(id.indexOf('|') + 1)
 }
 
+/** A picture in a step's output that Loom can show, as a data source or as an MCP server sends it. */
+function stepImage(block: Json): { mediaType: string; data: string } | null {
+  const src = (block.source ?? {}) as Json
+  if (src.type === 'base64' && typeof src.data === 'string') return { mediaType: str(src.media_type) || 'image/png', data: src.data }
+  if (typeof block.data === 'string') return { mediaType: str(block.mimeType) || 'image/png', data: block.data }
+  return null
+}
+
+/** The pictures Claude got from a step: a screenshot it took, an image file it opened. */
+function stepImages(content: unknown): ImagePreview[] | undefined {
+  if (!Array.isArray(content)) return undefined
+  const images = (content as Json[]).flatMap((block) => {
+    const image = block.type === 'image' ? stepImage(block) : null
+    return image ? [{ thumb: null, ref: keepImage(image.mediaType, image.data, true) }] : []
+  })
+  return images.length ? images : undefined
+}
+
 export function toolResultText(content: unknown): string {
   if (typeof content === 'string') return truncate(content, MAX_RESULT)
   if (!Array.isArray(content)) return ''
   const parts: string[] = []
   for (const block of content as Json[]) {
     if (block.type === 'text') parts.push(str(block.text))
-    else if (block.type === 'image') parts.push('[image]')
+    else if (block.type === 'image' && !stepImage(block)) parts.push('[image]')
     else if (block.type === 'document') parts.push('[document]')
   }
   return truncate(parts.join('\n'), MAX_RESULT)
@@ -330,6 +348,7 @@ export interface ToolResultUpdate {
   toolUseId: string
   result: string
   isError: boolean
+  images?: ImagePreview[]
 }
 
 /** Splits user content into a visible text item (if any) and tool results. */
@@ -355,7 +374,7 @@ export function parseUserContent(
       }
     } else if (block.type === 'document') images++
     else if (block.type === 'tool_result') {
-      results.push({ toolUseId: str(block.tool_use_id), result: toolResultText(block.content), isError: block.is_error === true })
+      results.push({ toolUseId: str(block.tool_use_id), result: toolResultText(block.content), isError: block.is_error === true, images: stepImages(block.content) })
     }
   }
   const item = texts.length || (images && !results.length) ? userTextItem(texts.join('\n\n'), id, images, ts, synthetic, previews) : null
@@ -476,6 +495,7 @@ export function historyToItems(messages: HistoryMessage[]): ChatItem[] {
         if (tool) {
           tool.result = r.result
           tool.isError = r.isError
+          if (r.images) tool.images = r.images
           tool.status = r.isError ? 'error' : 'done'
           const start = toolStart.get(r.toolUseId)
           if (start !== undefined && at - start >= 0) tool.ms = at - start
