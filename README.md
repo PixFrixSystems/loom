@@ -46,6 +46,7 @@ Just enough IDE: a chat in the middle, and around it only the tools you reach fo
 ### Chats that read like a timeline
 
 Your message, then a thread of Claude's steps. Commands and edits show what went in and what came out, reads and searches open on a click, and every step says how long it took. Approve or deny an edit on a card, attach images, type `/` for every command and skill Claude has in that folder, and watch a small meter for how full the chat is getting. Pick the model, permission mode and effort per chat; what you change in one chat stays in that chat. A new chat starts with what Claude Code recommends, or with the model, effort and permission mode you choose in Settings.
+Prefer less of it? Settings, Claude, Timeline: Quiet folds finished steps into one line, such as "Ran 3 commands, edited 2 files", that opens on a click.
 Switching the model mid-chat is noted in the timeline, from which model to which.
 While Claude works, its last step says so in lavender with a running clock; a finished turn ends with a green check and how long it took.
 Any earlier Claude Code chat for a project can be picked up where it left off.

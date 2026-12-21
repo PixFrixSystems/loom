@@ -658,7 +658,7 @@ export function SettingsView(): ReactNode {
               </button>
             </div>
           </Row>
-          <Row title="Timeline" hint="How Claude's steps show in a chat. Quiet keeps every step but tones it down: small grey dots, a fainter line and lighter step names, closer together.">
+          <Row title="Timeline" hint="How Claude's steps show in a chat. Full opens every command and edit. Quiet folds finished steps into one line, such as Ran 3 commands, edited 2 files. Click it to see them.">
             <div className="segmented">
               <button aria-selected={st.timeline !== 'quiet'} onClick={() => update({ timeline: 'full' })}>
                 Full

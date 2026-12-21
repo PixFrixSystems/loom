@@ -848,7 +848,8 @@
 }
 
 /* ---------- The quiet timeline (Settings, Claude, Timeline) ----------
-   Every step is still there and still opens; it just asks for less attention. The dots shrink to
+   Finished steps in a row fold into one line, and commands and edits stay closed: every step is
+   still there and still opens, it just asks for less attention. The dots shrink to
    grey points with no glow, the line fades, step names lose their weight, and steps sit closer
    together. What Claude says keeps its full dot, and the step Claude is on right now keeps its
    violet signal, so working still reads as working. */
@@ -942,6 +943,15 @@
 .chat.is-quiet .tool.open .tool-chev,
 .chat.is-quiet .thinking.open .tool-chev {
   opacity: 1;
+}
+
+/* Folded steps: the arrow stays in sight, faintly, since there is more behind this line than one step */
+.chat.is-quiet .step-fold:not(.open) .tool-head:not(:hover):not(:focus-visible) .tool-chev {
+  opacity: 0.55;
+}
+
+.chat.is-quiet .step-fold.open .tool-summary {
+  color: var(--text-2);
 }
 
 /* ---------- Tool steps: the name, what it does, and for commands and edits a well with what went in and out ---------- */

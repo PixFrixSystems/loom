@@ -1,16 +1,47 @@
 import { ArrowDown, ChevronDown, ChevronUp, FolderOpen, LoaderCircle, SquareTerminal, Users } from 'lucide-react'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { AgentTask, ChatTab } from '@shared/types'
+import type { AgentTask, ChatItem, ChatTab } from '@shared/types'
 import { normPath, relPath, shortPath } from '../lib/paths'
 import { EMPTY_CHAT, modelName, POPOUT_TAB, teamRole, useLive, useStore } from '../store'
 import { AgentsButton, AgentTasks } from './AgentTasks'
-import { ChatItemView, ChatTabContext, LiveThinking, rise, timelineClass, useArrivals } from './ChatItems'
+import { ChatItemView, ChatTabContext, folds, LiveThinking, rise, StepFold, timelineClass, useArrivals } from './ChatItems'
 import { Composer, composers } from './Composer'
 import { Markdown } from './Markdown'
 import { PermissionCard } from './PermissionCard'
 import { ProjectMark } from './ProjectMark'
 import { RunControl } from './Servers'
 import { MemberMark } from './TeamSettings'
+
+interface Row {
+  item: ChatItem
+  time: string | null
+}
+
+/**
+ * The quiet timeline: steps in a row become one line, with the ones still running under it. A
+ * step on its own keeps its own line, which is just as short and says more.
+ */
+function foldRows(rows: Row[]): (Row | Row[])[] {
+  const out: (Row | Row[])[] = []
+  let run: Row[] = []
+  const flush = (): void => {
+    const live = run.filter((r) => r.item.kind === 'tool' && r.item.status === 'running')
+    const over = run.filter((r) => !live.includes(r))
+    if (over.length > 1) out.push(over)
+    else out.push(...over)
+    out.push(...live)
+    run = []
+  }
+  for (const row of rows) {
+    if (folds(row.item)) run.push(row)
+    else {
+      flush()
+      out.push(row)
+    }
+  }
+  flush()
+  return out
+}
 
 const PAGE = 200
 /** The pinned band's height: a message of yours ending above this line is out of view, under the band. */
@@ -309,6 +340,9 @@ export function ChatView({ tab, active, visible: shown = active }: { tab: ChatTa
   const lateIds = (thinking || partial) && chat.late?.length ? chat.late : null
   const lateRows = lateIds ? rows.filter((r) => r.item.kind === 'user' && lateIds.includes(r.item.id)) : []
   const mainRows = lateRows.length ? rows.filter((r) => !lateRows.includes(r)) : rows
+  const lines = useMemo(() => (quiet ? foldRows(mainRows) : mainRows), [quiet, mainRows])
+  /** The folded runs you opened, by their first step */
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set())
 
   // Agents and background tasks sit in the timeline where they started, after the step that was
   // the latest then, and scroll away with it like any other step. The header's Agents button and
@@ -331,6 +365,52 @@ export function ChatView({ tab, active, visible: shown = active }: { tab: ChatTa
         <AgentTasks tabId={tab.id} tasks={tasks} />
       </div>
     ) : null
+
+  const stepLine = ({ item, time }: Row): ReactNode => (
+    <Fragment key={item.id}>
+      {item.kind === 'user' ? (
+        <div ref={arrived.has(item.id) ? rise : undefined} className="turn-user" data-prompt={item.id}>
+          {time ? <div className="turn-time">{time}</div> : null}
+          <ChatItemView item={item} cwd={tab.cwd} />
+        </div>
+      ) : item.kind === 'done' ? (
+        <div ref={arrived.has(item.id) ? rise : undefined} className="turn-end">
+          <ChatItemView item={item} cwd={tab.cwd} />
+          <HoverTime ts={item.ts} />
+        </div>
+      ) : (
+        <div ref={arrived.has(item.id) ? rise : undefined} className={`tl ${timelineClass(item)}${time ? ' has-time' : ''}`}>
+          {time ? <div className="turn-time">{time}</div> : null}
+          <ChatItemView item={item} cwd={tab.cwd} />
+          <HoverTime ts={item.ts} />
+        </div>
+      )}
+      {agentsRow(agentsAfter.get(item.id))}
+    </Fragment>
+  )
+  const foldLine = (run: Row[]): ReactNode => {
+    const id = run[0].item.id
+    const open = unfolded.has(id)
+    return (
+      <Fragment key={id}>
+        <div className="tl tl-tool tl-fold">
+          <StepFold
+            items={run.map((r) => r.item)}
+            open={open}
+            onToggle={() =>
+              setUnfolded((was) => {
+                const next = new Set(was)
+                if (!next.delete(id)) next.add(id)
+                return next
+              })
+            }
+          />
+          <HoverTime ts={run[run.length - 1].item.ts} />
+        </div>
+        {open ? run.map(stepLine) : agentsRow(run.flatMap((r) => agentsAfter.get(r.item.id) ?? []))}
+      </Fragment>
+    )
+  }
 
   // Your own message just went in: show it and what comes next, wherever you had scrolled to.
   const lastItem = chat.items[chat.items.length - 1]
@@ -556,28 +636,7 @@ export function ChatView({ tab, active, visible: shown = active }: { tab: ChatTa
               </div>
             ) : null}
             {agentsRow(agentsAfter.get(''))}
-            {mainRows.map(({ item, time }) => (
-              <Fragment key={item.id}>
-                {item.kind === 'user' ? (
-                  <div ref={arrived.has(item.id) ? rise : undefined} className="turn-user" data-prompt={item.id}>
-                    {time ? <div className="turn-time">{time}</div> : null}
-                    <ChatItemView item={item} cwd={tab.cwd} />
-                  </div>
-                ) : item.kind === 'done' ? (
-                  <div ref={arrived.has(item.id) ? rise : undefined} className="turn-end">
-                    <ChatItemView item={item} cwd={tab.cwd} />
-                    <HoverTime ts={item.ts} />
-                  </div>
-                ) : (
-                  <div ref={arrived.has(item.id) ? rise : undefined} className={`tl ${timelineClass(item)}${time ? ' has-time' : ''}`}>
-                    {time ? <div className="turn-time">{time}</div> : null}
-                    <ChatItemView item={item} cwd={tab.cwd} />
-                    <HoverTime ts={item.ts} />
-                  </div>
-                )}
-                {agentsRow(agentsAfter.get(item.id))}
-              </Fragment>
-            ))}
+            {lines.map((line) => (Array.isArray(line) ? foldLine(line) : stepLine(line)))}
             {/* The live rows rise in as they appear; the finished step that replaces one does not. */}
             {thinking ? (
               <div ref={rise} className="tl tl-think tl-live">

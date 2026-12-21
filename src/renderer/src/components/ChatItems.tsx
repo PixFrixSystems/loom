@@ -46,7 +46,7 @@ function BackgroundButton({ item }: { item: ToolItem }): ReactNode {
   )
 }
 
-/** Tools whose input and output are worth seeing without a click: commands and edits. */
+/** Tools whose input and output are worth seeing without a click: commands and edits. The quiet timeline keeps these closed too. */
 const OPEN_BY_DEFAULT = new Set(['Bash', 'PowerShell', 'Edit', 'MultiEdit', 'Write', 'NotebookEdit'])
 
 const TOOL_TITLES: Record<string, string> = {
@@ -157,6 +157,7 @@ function DiffView({ before, after }: { before: string; after: string }): ReactNo
 
 export const ToolRow = memo(function ToolRow({ item }: { item: ToolItem }): ReactNode {
   const [open, setOpen] = useState<boolean | null>(null)
+  const openAtFirst = useStore((st) => st.settings.timeline !== 'quiet') && OPEN_BY_DEFAULT.has(item.name)
   const running = item.status === 'running'
   const failed = item.status === 'error'
   useTick(running && !!item.startedAt)
@@ -165,7 +166,7 @@ export const ToolRow = memo(function ToolRow({ item }: { item: ToolItem }): Reac
   const quietResult = !failed && (!!item.diff || item.name === 'Write')
   const out = item.result && !quietResult ? item.result : ''
   const hasBody = !!(item.detail || item.diff || out || (running && OPEN_BY_DEFAULT.has(item.name)))
-  const isOpen = hasBody && (open ?? OPEN_BY_DEFAULT.has(item.name))
+  const isOpen = hasBody && (open ?? openAtFirst)
   return (
     <div className={`tool${isOpen ? ' open' : ''}${failed ? ' failed' : ''}`}>
       <div className="tool-line">
@@ -230,15 +231,16 @@ function Thinking({ text, ms }: { text: string; ms?: number }): ReactNode {
   )
 }
 
-// Folding the live thinking holds for the next thought too, until it's opened again.
-let liveThinkingOpen = true
+// Folding the live thinking holds for the next thought too, until it's opened again. The quiet
+// timeline starts with it folded.
+let liveThinkingOpen: boolean | null = null
 
 /**
  * Claude thinking right now, in place of "Claude is working": a timer from the moment it starts,
  * and the text as its bursts arrive. The finished step replaces it.
  */
 export function LiveThinking({ text, since }: { text: string; since?: number }): ReactNode {
-  const [open, setOpen] = useState(liveThinkingOpen)
+  const [open, setOpen] = useState(() => liveThinkingOpen ?? useStore.getState().settings.timeline !== 'quiet')
   const [, tick] = useState(0)
   useEffect(() => {
     const t = setInterval(() => tick((n) => n + 1), 1000)
@@ -265,6 +267,100 @@ export function LiveThinking({ text, since }: { text: string; since?: number }):
           {text}
         </div>
       ) : null}
+    </div>
+  )
+}
+
+/** A step the quiet timeline folds away. Questions and plans are part of the conversation, so they stay. */
+export function folds(item: ChatItem): boolean {
+  return item.kind === 'thinking' || (item.kind === 'tool' && item.name !== 'AskUserQuestion' && item.name !== 'ExitPlanMode')
+}
+
+const count = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`
+
+/** What a run of steps came to, in words: "Ran 3 commands, edited 2 files". */
+function foldTitle(items: ChatItem[]): string {
+  const files = { read: new Set<string>(), edited: new Set<string>() }
+  const n = { commands: 0, searches: 0, web: 0, pages: 0, agents: 0, other: 0 }
+  // Said in the order they first happened, so the line grows at its end and doesn't reshuffle.
+  const order = new Set<keyof typeof files | keyof typeof n>()
+  let todos = false
+  for (const item of items) {
+    if (item.kind !== 'tool') continue
+    const file = item.filePath || item.id
+    switch (item.name) {
+      case 'Bash':
+      case 'PowerShell':
+        n.commands++
+        order.add('commands')
+        break
+      case 'Edit':
+      case 'MultiEdit':
+      case 'NotebookEdit':
+      case 'Write':
+        files.edited.add(file)
+        order.add('edited')
+        break
+      case 'Read':
+        files.read.add(file)
+        order.add('read')
+        break
+      case 'Grep':
+      case 'Glob':
+        n.searches++
+        order.add('searches')
+        break
+      case 'WebSearch':
+        n.web++
+        order.add('web')
+        break
+      case 'WebFetch':
+        n.pages++
+        order.add('pages')
+        break
+      case 'Agent':
+      case 'Task':
+        n.agents++
+        order.add('agents')
+        break
+      case 'TodoWrite':
+        todos = true
+        break
+      default:
+        n.other++
+        order.add('other')
+    }
+  }
+  const words = {
+    commands: `ran ${count(n.commands, 'command')}`,
+    edited: `edited ${count(files.edited.size, 'file')}`,
+    read: `read ${count(files.read.size, 'file')}`,
+    searches: n.searches === 1 ? 'searched the files' : `searched the files ${n.searches} times`,
+    web: n.web === 1 ? 'searched the web' : `searched the web ${n.web} times`,
+    pages: `read ${count(n.pages, 'web page')}`,
+    agents: `started ${count(n.agents, 'agent')}`,
+    other: `used ${count(n.other, 'other tool')}`
+  }
+  if (order.size === 1 && order.has('other')) words.other = `used ${count(n.other, 'tool')}`
+  const said = [...order].map((k) => words[k])
+  const line = said.length ? said.join(', ') : todos ? 'updated the to-dos' : 'thought'
+  return line[0].toUpperCase() + line.slice(1)
+}
+
+/** The quiet timeline's one line for a run of finished steps. A click shows them, each still opening by itself. */
+export function StepFold({ items, open, onToggle }: { items: ChatItem[]; open: boolean; onToggle: () => void }): ReactNode {
+  const failed = items.filter((i) => i.kind === 'tool' && i.status === 'error').length
+  const ms = items.reduce((sum, i) => sum + ((i.kind === 'tool' || i.kind === 'thinking') && i.ms ? i.ms : 0), 0)
+  return (
+    <div className={`tool step-fold${open ? ' open' : ''}`}>
+      <button className="tool-head" onClick={onToggle} aria-expanded={open}>
+        <span className="tool-summary">
+          {foldTitle(items)}
+          {failed ? <span className="fold-failed"> ({failed} failed)</span> : null}
+        </span>
+        <StepTime ms={ms} title="These steps took, added up" />
+        <ChevronRight className="tool-chev" />
+      </button>
     </div>
   )
 }
