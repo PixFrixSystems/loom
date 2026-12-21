@@ -848,10 +848,11 @@
 }
 
 /* ---------- The quiet timeline (Settings, Claude, Timeline) ----------
-   Finished steps in a row fold into one line, and commands and edits stay closed: every step is
-   still there and still opens, it just asks for less attention. The dots shrink to
-   grey points with no glow, the line fades, step names lose their weight, and steps sit closer
-   together. What Claude says keeps its full dot, and the step Claude is on right now keeps its
+   A finished turn folds into one line over its answer. While it runs, finished steps in a row fold
+   into one line, with the pictures Claude looked at in a row of their own, and commands and edits
+   stay closed: every step is still there and still opens, it just asks for less attention. The dots
+   shrink to grey points with no glow, the line fades, step names lose their weight, and steps sit
+   closer together. What Claude says keeps its full dot, and the step Claude is on right now keeps its
    violet signal, so working still reads as working. */
 .chat.is-quiet .tl:not(.tl-text):not(.tl-wait):not(.tl-agents) {
   padding-bottom: 7px;
@@ -943,6 +944,30 @@
 .chat.is-quiet .tool.open .tool-chev,
 .chat.is-quiet .thinking.open .tool-chev {
   opacity: 1;
+}
+
+/* A finished turn: the check, how long it took, and the arrow right after the words */
+.turn-fold-text {
+  color: var(--text-2);
+}
+
+.turn-check {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  color: var(--ok);
+}
+
+.chat.is-quiet .turn-fold .tool-head {
+  width: auto;
+}
+
+.chat.is-quiet .turn-fold .tool-chev {
+  opacity: 0.7;
+}
+
+.chat.is-quiet .turn-fold .tool-head:hover .turn-fold-text {
+  color: var(--text);
 }
 
 /* Folded steps: the arrow stays in sight, faintly, since there is more behind this line than one step */

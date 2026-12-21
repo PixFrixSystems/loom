@@ -4,7 +4,7 @@ import type { AgentTask, ChatItem, ChatTab } from '@shared/types'
 import { normPath, relPath, shortPath } from '../lib/paths'
 import { EMPTY_CHAT, modelName, POPOUT_TAB, teamRole, useLive, useStore } from '../store'
 import { AgentsButton, AgentTasks } from './AgentTasks'
-import { ChatItemView, ChatTabContext, folds, LiveThinking, PictureFold, rise, StepFold, timelineClass, useArrivals } from './ChatItems'
+import { ChatItemView, ChatTabContext, folds, LiveThinking, PictureFold, rise, StepFold, timelineClass, TurnFold, useArrivals } from './ChatItems'
 import { Composer, composers } from './Composer'
 import { Markdown } from './Markdown'
 import { PermissionCard } from './PermissionCard'
@@ -48,7 +48,56 @@ function foldRows(rows: Row[]): (Row | Row[])[] {
   return out
 }
 
+/** A finished turn in the quiet timeline: one line for the work, and what stays in sight under it. */
+interface Turn {
+  done: Extract<ChatItem, { kind: 'done' }>
+  /** Everything of the turn but the message that started it, in order: shown when the line is opened */
+  all: Row[]
+  /** Your messages, the replies to them, what went wrong, and the answer the turn ended with */
+  kept: Row[]
+}
+
+/** The quiet timeline: turns that are over fold into one line each, and the steps of the one still running as they go. */
+function quietLines(rows: Row[]): (Row | Row[] | Turn)[] {
+  const out: (Row | Row[] | Turn)[] = []
+  let turn: Row[] = []
+  for (const row of rows) {
+    if (row.item.kind !== 'done') {
+      turn.push(row)
+      continue
+    }
+    const first = turn.findIndex((r) => r.item.kind !== 'user')
+    const all = first < 0 ? [] : turn.slice(first)
+    const says = (r: Row | undefined): boolean => r?.item.kind === 'assistant' && !r.item.aside
+    const last = all.findLastIndex(says)
+    let asked = false
+    const kept = all.filter((r, i) => {
+      if (r.item.kind === 'user') {
+        asked = true
+        return true
+      }
+      if (r.item.kind === 'assistant' && r.item.aside) {
+        asked = false
+        return true
+      }
+      if (r.item.kind === 'note') return r.item.tone === 'error'
+      if (!says(r)) return false
+      const reply = asked
+      asked = false
+      // The answer can come in more than one part.
+      return reply || all.slice(i, last + 1).every(says)
+    })
+    if (kept.length < all.length) {
+      out.push(...turn.slice(0, first), { done: row.item, all, kept })
+    } else out.push(...turn, row)
+    turn = []
+  }
+  out.push(...foldRows(turn))
+  return out
+}
+
 const hasPictures = (item: ChatItem): boolean => item.kind === 'tool' && !!item.images?.length
+
 const PAGE = 200
 /** The pinned band's height: a message of yours ending above this line is out of view, under the band. */
 const PIN_COVER = 42
@@ -346,9 +395,24 @@ export function ChatView({ tab, active, visible: shown = active }: { tab: ChatTa
   const lateIds = (thinking || partial) && chat.late?.length ? chat.late : null
   const lateRows = lateIds ? rows.filter((r) => lateIds.includes(r.item.id)) : []
   const mainRows = lateRows.length ? rows.filter((r) => !lateRows.includes(r)) : rows
-  const lines = useMemo(() => (quiet ? foldRows(mainRows) : mainRows), [quiet, mainRows])
-  /** The folded runs you opened, by their first step */
+  const lines = useMemo(() => (quiet ? quietLines(mainRows) : mainRows), [quiet, mainRows])
+  // A turn that ends while you are reading further up stays open: folding it would pull the text
+  // from under your eyes.
+  const lastDone = chat.items.findLast((i) => i.kind === 'done')?.id
+  const seenDone = useRef(lastDone)
+  const leftOpen = useRef(new Set<string>())
+  if (lastDone !== seenDone.current) {
+    seenDone.current = lastDone
+    if (lastDone && !stick.current) leftOpen.current.add(lastDone)
+  }
+  /** The folded runs you opened, by their first step, and the turns, by how they ended */
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleFold = (id: string): void =>
+    setUnfolded((was) => {
+      const next = new Set(was)
+      if (!next.delete(id)) next.add(id)
+      return next
+    })
 
   // Agents and background tasks sit in the timeline where they started, after the step that was
   // the latest then, and scroll away with it like any other step. The header's Agents button and
@@ -414,17 +478,33 @@ export function ChatView({ tab, active, visible: shown = active }: { tab: ChatTa
           <StepFold
             items={run.map((r) => r.item)}
             open={open}
-            onToggle={() =>
-              setUnfolded((was) => {
-                const next = new Set(was)
-                if (!next.delete(id)) next.add(id)
-                return next
-              })
-            }
+            onToggle={() => toggleFold(id)}
           />
           <HoverTime ts={run[run.length - 1].item.ts} />
         </div>
         {open ? run.map(stepLine) : agentsRow(run.flatMap((r) => agentsAfter.get(r.item.id) ?? []))}
+      </Fragment>
+    )
+  }
+
+  const turnLine = ({ done, all, kept }: Turn): ReactNode => {
+    const open = unfolded.has(done.id) !== leftOpen.current.has(done.id)
+    return (
+      <Fragment key={done.id}>
+        <div className="tl tl-tool tl-fold tl-turn">
+          <TurnFold done={done} open={open} onToggle={() => toggleFold(done.id)} />
+          <HoverTime ts={done.ts} />
+        </div>
+        {open ? (
+          foldRows(all).map((line) => (Array.isArray(line) ? foldLine(line) : stepLine(line)))
+        ) : (
+          <>
+            {/* Agents still running from a folded step */}
+            {agentsRow(all.filter((r) => !kept.includes(r)).flatMap((r) => agentsAfter.get(r.item.id) ?? []))}
+            {kept.map(stepLine)}
+          </>
+        )}
+        {agentsRow(agentsAfter.get(done.id))}
       </Fragment>
     )
   }
@@ -653,7 +733,7 @@ export function ChatView({ tab, active, visible: shown = active }: { tab: ChatTa
               </div>
             ) : null}
             {agentsRow(agentsAfter.get(''))}
-            {lines.map((line) => (Array.isArray(line) ? foldLine(line) : stepLine(line)))}
+            {lines.map((line) => (Array.isArray(line) ? foldLine(line) : 'done' in line ? turnLine(line) : stepLine(line)))}
             {/* The live rows rise in as they appear; the finished step that replaces one does not. */}
             {thinking ? (
               <div ref={rise} className="tl tl-think tl-live">

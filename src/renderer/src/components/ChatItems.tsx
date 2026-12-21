@@ -446,6 +446,21 @@ function foldTitle(items: ChatItem[]): string {
   return line[0].toUpperCase() + line.slice(1)
 }
 
+/** The quiet timeline's one line for a finished turn: all Claude did on the way to its answer is behind it. */
+export function TurnFold({ done, open, onToggle }: { done: Extract<ChatItem, { kind: 'done' }>; open: boolean; onToggle: () => void }): ReactNode {
+  return (
+    <div className={`tool turn-fold${open ? ' open' : ''}`}>
+      <button className="tool-head" onClick={onToggle} aria-expanded={open}>
+        {done.outcome ? null : <Check className="turn-check" />}
+        <span className="turn-fold-text">
+          {done.outcome === 'stopped' ? 'Stopped after' : done.outcome ? 'Ended after' : 'Worked for'} {formatDuration(done.ms)}
+        </span>
+        <ChevronRight className="tool-chev" />
+      </button>
+    </div>
+  )
+}
+
 /** The quiet timeline's one line for a run of finished steps. A click shows them, each still opening by itself. */
 export function StepFold({ items, open, onToggle }: { items: ChatItem[]; open: boolean; onToggle: () => void }): ReactNode {
   const failed = items.filter((i) => i.kind === 'tool' && i.status === 'error').length

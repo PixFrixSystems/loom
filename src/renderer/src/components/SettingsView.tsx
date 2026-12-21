@@ -667,7 +667,7 @@ export function SettingsView(): ReactNode {
               </button>
             </div>
           </Row>
-          <Row title="Timeline" hint="How Claude's steps show in a chat. Full opens every command and edit. Quiet folds finished steps into one line, such as Ran 3 commands, edited 2 files. Click it to see them.">
+          <Row title="Timeline" hint="How Claude's steps show in a chat. Full opens every command and edit. Quiet folds steps into one line as they finish, such as Ran 3 commands, edited 2 files, and a finished turn into Worked for 12m, with the answer under it. Click a line to open it.">
             <div className="segmented">
               <button aria-selected={st.timeline !== 'quiet'} onClick={() => update({ timeline: 'full' })}>
                 Full
