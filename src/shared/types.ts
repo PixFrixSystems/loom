@@ -282,6 +282,11 @@ export interface LoomSettings {
    */
   loomServers?: boolean
   /**
+   * Whether Loom says yes for you to what Claude Code still asks about in Full access, such as a
+   * risky delete. Off unless true.
+   */
+  fullAccessNeverAsks?: boolean
+  /**
    * Whether teammates following a chat see what is typed in its message box before it is sent.
    * On unless false.
    */

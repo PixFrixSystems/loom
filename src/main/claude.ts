@@ -503,6 +503,8 @@ class ChatSession {
    * the one after when a reply was already on its way. 0 when nothing of yours is waiting.
    */
   private unread = 0
+  /** The mode Claude Code says it is in, which can differ from the one picked (a plan it started itself) */
+  private mode: PermissionMode | undefined
   private stderrTail = ''
   private closed = false
   /** Counts down while the chat is idle, to give back its Claude Code process */
@@ -665,6 +667,7 @@ class ChatSession {
     this.toolStarts.clear()
     const settings = this.settings()
     const mode = this.opts.permissionMode ?? settings.defaultPermissionMode ?? undefined
+    this.mode = mode
     const options: Options = {
       cwd: this.opts.cwd,
       resume: this.sessionId ?? undefined,
@@ -843,10 +846,12 @@ class ChatSession {
     if (sub === 'init') {
       const init = m as { session_id: string; model?: string; permissionMode?: PermissionMode }
       this.sessionId = init.session_id
+      this.mode = init.permissionMode ?? this.mode
       this.emit({ type: 'session', sessionId: init.session_id, model: init.model, permissionMode: init.permissionMode })
       void this.loadCapabilities()
     } else if (sub === 'status') {
-      const status = (m as { status?: string | null }).status
+      const { status, permissionMode } = m as { status?: string | null; permissionMode?: PermissionMode }
+      this.mode = permissionMode ?? this.mode
       this.emit({ type: 'activity', activity: status === 'compacting' ? 'compacting' : null })
     } else if (sub === 'compact_boundary') {
       this.emit({ type: 'items', items: [{ kind: 'note', id: m.uuid, tone: 'info', text: 'Conversation compacted' }] })
@@ -993,9 +998,15 @@ class ChatSession {
     this.thinkingOn = false
   }
 
-  private canUseTool: CanUseTool = (toolName, input, { signal, suggestions, decisionReason, blockedPath }) => {
+  private canUseTool: CanUseTool = (toolName, input, { signal, suggestions, decisionReason, blockedPath, matchedAskRule }) => {
     // Reading how one of Loom's servers is doing changes nothing: no need to ask.
     if (READ_ONLY_TOOLS.has(toolName)) return Promise.resolve({ behavior: 'allow', updatedInput: input })
+    // Claude Code still asks about some commands in Full access (a risky delete, say). Switched off
+    // in Settings, Loom says yes for you, except where a rule of your own says to ask.
+    const forYou = toolName !== 'AskUserQuestion' && toolName !== 'ExitPlanMode' && !matchedAskRule
+    if (forYou && this.settings().fullAccessNeverAsks && (this.mode ?? this.opts.permissionMode) === 'bypassPermissions') {
+      return Promise.resolve({ behavior: 'allow', updatedInput: input })
+    }
     const requestId = randomUUID()
     let request: PermissionRequest
     if (toolName === 'AskUserQuestion') {
@@ -1065,6 +1076,7 @@ class ChatSession {
         return { behavior: 'allow', updatedInput: { ...input, answers: r.answers } }
       case 'approve-plan':
         this.opts.permissionMode = r.mode
+        this.mode = r.mode
         this.emit({ type: 'mode', permissionMode: r.mode })
         return { behavior: 'allow', updatedInput: input, updatedPermissions: [{ type: 'setMode', mode: r.mode, destination: 'session' }] }
       case 'reject-plan':
@@ -1188,6 +1200,7 @@ class ChatSession {
 
   async setPermissionMode(mode: PermissionMode): Promise<void> {
     this.opts.permissionMode = mode
+    this.mode = mode
     try {
       await this.q?.setPermissionMode(mode)
     } catch {

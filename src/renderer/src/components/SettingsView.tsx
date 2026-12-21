@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { isStarterModels, type AuthStatus, type ClaudeSource, type EffortLevel, type LoomSettings, type NotifySound, type PermissionMode, type ShellChoice, type TrashedChat, type UpdateStatus } from '@shared/types'
 import { baseName, projectForPath, sizeText, timeAgo } from '../lib/paths'
 import { useStore, type SettingsSection } from '../store'
-import { ALL_EFFORTS, EFFORT_LABELS, MODE_OPTIONS } from './Composer'
+import { ALL_EFFORTS, EFFORT_LABELS, modeOptions } from './Composer'
 import { Dropdown } from './Menu'
 import { ServiceAccounts } from './Accounts'
 import { account } from './Onboarding'
@@ -634,9 +634,18 @@ export function SettingsView(): ReactNode {
           <Row title="Permission mode for new chats" hint="What Claude may do without asking, in a new chat. Changing the mode in a chat changes that chat only.">
             <Dropdown<PermissionMode | 'settings'>
               value={st.defaultPermissionMode ?? 'settings'}
-              options={[{ value: 'settings', label: 'Follow my Claude settings', description: 'Uses defaultMode from settings.json' }, ...MODE_OPTIONS]}
+              options={[{ value: 'settings', label: 'Follow my Claude settings', description: 'Uses defaultMode from settings.json' }, ...modeOptions(st.fullAccessNeverAsks)]}
               onChange={(v) => update({ defaultPermissionMode: v === 'settings' ? null : v })}
             />
+          </Row>
+          <Row
+            title="Risky commands in Full access"
+            hint="Even in Full access, Claude Code stops to ask before some commands, such as a delete that could reach the wrong folder. Switched on, Loom allows them for you, and nothing stands between a wrong delete and your files. Rules of your own that say to ask still ask."
+          >
+            <label className="check-row">
+              <input type="checkbox" checked={st.fullAccessNeverAsks === true} onChange={(e) => update({ fullAccessNeverAsks: e.target.checked })} />
+              <span>Never ask in Full access</span>
+            </label>
           </Row>
           <NewChatRows model={st.newChatModel} effort={st.newChatEffort} update={update} />
           <Row

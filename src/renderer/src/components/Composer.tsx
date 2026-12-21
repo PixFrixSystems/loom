@@ -11,8 +11,14 @@ export const MODE_OPTIONS: { value: PermissionMode; label: string; description: 
   { value: 'acceptEdits', label: 'Edit automatically', description: 'File edits go ahead; other actions still ask' },
   { value: 'plan', label: 'Plan mode', description: 'Claude explores and proposes a plan, changing nothing' },
   { value: 'auto', label: 'Auto mode', description: 'A safety check approves routine actions and asks about the rest' },
-  { value: 'bypassPermissions', label: 'Full access', description: 'Never asks. Only for folders you trust' }
+  { value: 'bypassPermissions', label: 'Full access', description: 'Asks only before risky deletes and the like. Only for folders you trust' }
 ]
+
+/** The modes as they work with your settings: Full access can be told to never ask. */
+export function modeOptions(neverAsks: boolean | undefined): typeof MODE_OPTIONS {
+  if (!neverAsks) return MODE_OPTIONS
+  return MODE_OPTIONS.map((m) => (m.value === 'bypassPermissions' ? { ...m, description: 'Never asks. Only for folders you trust' } : m))
+}
 
 export const EFFORT_LABELS: Record<EffortLevel, string> = {
   low: 'Low',
@@ -547,7 +553,7 @@ export const Composer = memo(function Composer({ tab, focusKey }: { tab: ChatTab
             className={`composer-pick mode-${modeValue || 'unset'}`}
             icon={<ShieldCheck />}
             value={modeValue}
-            options={MODE_OPTIONS}
+            options={modeOptions(settings.fullAccessNeverAsks)}
             label={modeValue ? undefined : 'Claude default mode'}
             onChange={(v) => v && s.setMode(tab.id, v)}
             title={`Permission mode: ${modeLabel}`}
