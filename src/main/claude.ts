@@ -194,6 +194,13 @@ export function executableFor(settings: LoomSettings): string | undefined {
   return bundledClaudePath() ?? installedClaudePath() ?? undefined
 }
 
+/** Added to Claude Code's own instructions: the chat is a conversation, also while work is going on. */
+const TALK_WHILE_WORKING = [
+  'The person can write to you while you work, and expects an answer straight away. When a message of theirs arrives in the middle of your work, answer it first, in a sentence or two of plain text before any other tool call. Then carry on with what you were doing, unless the message changes it.',
+  'So that you can read such a message at once, the app moves the command or agent you were waiting on to the background. It was not stopped or refused: it keeps running, and you are told when it ends. Do not start it again, and do not rely on its result until you have it.',
+  'When a command is likely to take long and you have other work to do meanwhile, start it in the background yourself.'
+].join('\n')
+
 const MISSING_CLAUDE =
   "Claude Code isn't installed on this PC. Open Settings, then Show the steps, to install it and sign in."
 
@@ -489,6 +496,13 @@ class ChatSession {
   /** When the last step happened (prompt sent, message arrived, tool finished): thinking runs from here. */
   private mark = Date.now()
   private toolStarts = new Map<string, number>()
+  /** Claude Code has sent off what it has so far and no word of the reply has come back yet */
+  private requestOut = false
+  /**
+   * How many replies must begin before Claude has read what you sent mid-turn: the next one, or
+   * the one after when a reply was already on its way. 0 when nothing of yours is waiting.
+   */
+  private unread = 0
   private stderrTail = ''
   private closed = false
   /** Counts down while the chat is idle, to give back its Claude Code process */
@@ -621,6 +635,17 @@ class ChatSession {
     }
   }
 
+  /**
+   * Claude Code hands Claude a new message only between steps, so one sent during a long command
+   * would sit unread until it ended. Whatever holds the turn up goes to the background instead:
+   * nothing is stopped, Claude reads the message within seconds, and hears when the work ends.
+   */
+  private makeWay(): void {
+    if (!this.unread || !this.q) return
+    // Refused only where background tasks are switched off: the message then waits its turn.
+    void this.q.backgroundTasks().catch(() => undefined)
+  }
+
   get query(): Query | null {
     return this.q
   }
@@ -635,6 +660,9 @@ class ChatSession {
     this.queue = new InputQueue()
     this.abort = new AbortController()
     this.stderrTail = ''
+    this.unread = 0
+    this.requestOut = false
+    this.toolStarts.clear()
     const settings = this.settings()
     const mode = this.opts.permissionMode ?? settings.defaultPermissionMode ?? undefined
     const options: Options = {
@@ -647,7 +675,7 @@ class ChatSession {
       allowDangerouslySkipPermissions: true,
       canUseTool: this.canUseTool,
       includePartialMessages: true,
-      systemPrompt: { type: 'preset', preset: 'claude_code' },
+      systemPrompt: { type: 'preset', preset: 'claude_code', append: TALK_WHILE_WORKING },
       abortController: this.abort,
       pathToClaudeCodeExecutable: executableFor(settings),
       // Run by an app, Claude Code leaves the thinking text out unless asked, so the chat would
@@ -715,6 +743,10 @@ class ChatSession {
         return
       case 'stream_event': {
         if (m.parent_tool_use_id) return
+        if ((m.event as { type: string }).type === 'message_start') {
+          this.requestOut = false
+          if (this.unread) this.unread--
+        }
         const ev = m.event as { type: string; content_block?: { type: string }; delta?: { type: string; text?: string; thinking?: string } }
         if (ev.type === 'content_block_start' && ev.content_block?.type === 'text') this.partial = ''
         else if (ev.type === 'content_block_start' && ev.content_block?.type === 'thinking') {
@@ -770,6 +802,7 @@ class ChatSession {
           this.emit({ type: 'tool-result', ...r, ms: start ? now - start : undefined })
         }
         if (results.length) this.mark = now
+        if (results.length && !this.toolStarts.size) this.requestOut = true
         if (item && synthetic) {
           fillThumbnails([item])
           this.emit({ type: 'items', items: [item] })
@@ -778,6 +811,9 @@ class ChatSession {
       }
       case 'result': {
         this.clearPartial()
+        this.unread = 0
+        this.requestOut = false
+        this.toolStarts.clear()
         // Pressing Stop ends the turn with an internal diagnostic as its "error"; that's a stop.
         const stopped = this.stopRequested && m.subtype !== 'success'
         this.stopRequested = false
@@ -852,6 +888,8 @@ class ChatSession {
         startedAt: Date.now()
       })
       this.sendTasks(true)
+      // Started with a message of yours still unread: it must not hold that up either.
+      if (!t.is_backgrounded) this.makeWay()
     } else if (sub === 'task_progress') {
       const t = m as unknown as { task_id: string; description?: string; last_tool_name?: string; summary?: string; usage?: { tool_uses?: number } }
       const cur = this.tasks.get(t.task_id)
@@ -1087,7 +1125,14 @@ class ChatSession {
     ]
     this.mark = Date.now()
     const uuid = id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? (id as SDKUserMessage['uuid']) : undefined
+    const midTurn = this.status === 'running'
     this.queue!.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, uuid })
+    if (!midTurn) this.requestOut = true
+    // A slash command waits for the end of the turn in any case, so nothing makes way for it.
+    else if (!said.startsWith('/')) {
+      this.unread = this.requestOut ? 2 : 1
+      this.makeWay()
+    }
     // The window that sent it shows the message itself; a team following the chat is told here.
     if (this.sessionId && uuid) {
       const ts = new Date().toISOString()
