@@ -109,7 +109,7 @@ function ContextMeter({ info }: { info?: ContextInfo }): ReactNode {
   return (
     <span className="ctx-meter" title={title} role="img" aria-label={`Context ${pct}% full`}>
       <span className={`meter-bar lvl-${lvl}`}>
-        <span className="meter-fill" style={{ width: `${(info.used / info.max) * 100}%` }} />
+        <span className="meter-fill" style={{ width: `${Math.min(100, (info.used / info.max) * 100)}%` }} />
         <span className="meter-stop" style={{ left: `${(limit / info.max) * 100}%` }} />
       </span>
       <span className={`meter-pct lvl-${lvl}`}>{pct}%</span>

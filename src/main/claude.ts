@@ -282,18 +282,26 @@ export async function listAllSessions(force = false): Promise<SessionSummary[]> 
 
 const HISTORY_LIMIT = 1500
 
-/** The window and summary reserve Claude last reported (every current model: 1M and 33k). */
-let learnedWindow = { max: 1_000_000, buffer: 33_000 }
+/** The window and summary reserve Claude reported for each model; most current models: 1M and 33k. */
+const DEFAULT_WINDOW = { max: 1_000_000, buffer: 33_000 }
+const learnedWindows = new Map<string, { max: number; buffer: number }>()
 
-/** A saved chat's fullness: what its last response took in and gave out. */
+/**
+ * A saved chat's fullness: what its last response took in and gave out, against the window of the
+ * model that wrote it. A window learned from another model could be smaller than what the chat
+ * already holds, and the meter would run past full: then the usual window is taken.
+ */
 function contextFromHistory(messages: unknown[]): ContextInfo | undefined {
   for (let i = messages.length - 1; i >= 0; i--) {
-    const m = messages[i] as { type?: string; parent_tool_use_id?: string | null; message?: { usage?: Record<string, number> } }
+    const m = messages[i] as { type?: string; parent_tool_use_id?: string | null; message?: { model?: string; usage?: Record<string, number> } }
     if (m.type !== 'assistant' || m.parent_tool_use_id) continue
     const u = m.message?.usage
     if (!u) continue
     const used = (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0) + (u.output_tokens ?? 0)
-    if (used > 0) return { used, ...learnedWindow, estimated: true }
+    if (used <= 0) continue
+    const learned = m.message?.model ? learnedWindows.get(m.message.model) : undefined
+    const window = learned && learned.max >= used ? learned : DEFAULT_WINDOW
+    return { used, ...window, estimated: true }
   }
   return undefined
 }
@@ -904,7 +912,7 @@ class ChatSession {
       const c = await q.getContextUsage({ detail: 'summary' })
       const sum = (kind: string): number => c.categories.filter((x) => x.kind === kind).reduce((a, x) => a + x.tokens, 0)
       const context: ContextInfo = { used: c.totalTokens, max: c.maxTokens, buffer: sum('buffer') }
-      learnedWindow = { max: context.max, buffer: context.buffer }
+      if (c.model) learnedWindows.set(c.model, { max: context.max, buffer: context.buffer })
       this.emit({ type: 'context', context })
     } catch {
       // an older CLI: no meter
