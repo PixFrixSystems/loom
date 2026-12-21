@@ -428,14 +428,32 @@ class InputQueue implements AsyncIterable<SDKUserMessage> {
   }
 }
 
+/**
+ * Models newer than the Claude Code on this PC may be: it runs them by their full name but does
+ * not list them yet. Each shows after its family's entry until Claude Code lists it itself.
+ */
+const NEWER_MODELS: ModelOption[] = [
+  { value: 'claude-opus-5-6', label: 'Opus 5.6', description: 'The newest Opus', resolved: 'claude-opus-5-6', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { value: 'claude-sonnet-5-6', label: 'Sonnet 5.6', description: 'The newest Sonnet', resolved: 'claude-sonnet-5-6', efforts: ['low', 'medium', 'high', 'xhigh', 'max'] }
+]
+
 export function modelOptions(models: ModelInfo[]): ModelOption[] {
-  return models.map((m) => ({
+  const list: ModelOption[] = models.map((m) => ({
     value: m.value === 'default' ? '' : m.value,
     label: m.displayName || m.value,
     description: m.description,
     resolved: m.resolvedModel,
     efforts: m.supportedEffortLevels as EffortLevel[] | undefined
   }))
+  // Only with an account's own list: the short one Loom starts with stays short.
+  if (!list.some((m) => m.description)) return list
+  for (const n of NEWER_MODELS) {
+    if (list.some((m) => m.value === n.value || m.resolved === n.value)) continue
+    const family = n.value.split('-')[1]
+    const at = list.findIndex((m) => m.value === family)
+    list.splice(at >= 0 ? at + 1 : list.length, 0, n)
+  }
+  return list
 }
 
 class ChatSession {
