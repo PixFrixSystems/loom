@@ -55,7 +55,7 @@ Type `/usage` at any time, even while Claude works, to see your plan limits.
 A new chat names itself: Claude writes a short title for it from your first message. Double-click its tab to rename it yourself, or switch the naming off in Settings, Claude.
 A chat you are done with goes to the recycle bin: right-click it in the sidebar or on its tab and pick Move to recycle bin. Settings, Recycle bin puts it back where it was, and is the only place a chat is deleted for good.
 
-Write to Claude while it works and it answers within seconds. A command or agent it was waiting on moves to the background, keeps running, and Claude picks up its result when it ends.
+Write to Claude while it works. A question that has nothing to do with the work, or "how is it going?", is answered in about a second, on the side, and the work is not touched. Anything meant for the work goes to it at the next step: a command or agent it was waiting on moves to the background, keeps running, and Claude picks up its result when it ends.
 
 Heavy jobs don't have to hold up the chat. A long command or agent can be moved to the background from its step with **Run in background**, and **Send to background** (Alt+Enter) hands a new job straight to a background agent. Either way you keep chatting; when the job is done Loom says so, and Claude picks up the result and carries on. Stop ends Claude's turn and leaves background work running; each job has its own Stop.
 

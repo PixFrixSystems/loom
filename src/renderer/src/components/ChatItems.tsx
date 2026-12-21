@@ -518,7 +518,7 @@ export function useArrivals(items: ChatItem[], shown: boolean): Set<string> {
     if (!before || !shown) return NO_ARRIVALS
     const added = items.filter((i) => !before.has(i.id))
     if (!added.length || added.length > 3) return NO_ARRIVALS
-    return new Set(added.filter((i) => i.kind !== 'assistant' && i.kind !== 'thinking').map((i) => i.id))
+    return new Set(added.filter((i) => (i.kind !== 'assistant' || !!i.aside) && i.kind !== 'thinking').map((i) => i.id))
   }, [items, shown])
   useEffect(() => {
     drawn.current = new Set(items.map((i) => i.id))

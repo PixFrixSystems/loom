@@ -1826,24 +1826,30 @@ export const useStore = create<Store>((set, get) => {
             const items = [...c.items]
             const now = new Date().toISOString()
             // The first reply after you switched: its "switched to" note would say it twice.
-            const replied = c.switchNoted && ev.items.some((x) => x.kind === 'assistant' || x.kind === 'thinking' || x.kind === 'tool')
+            const replied = c.switchNoted && ev.items.some((x) => (x.kind === 'assistant' && !x.aside) || x.kind === 'thinking' || x.kind === 'tool')
             const incoming = replied ? ev.items.filter((x) => !(x.kind === 'note' && x.id.startsWith('model:'))) : ev.items
             // The thought or the reply that was being written when you sent a message is done: it
             // goes before that message (with the rest of what Claude said in the same breath),
             // and the message stays where it has been showing, under it.
             const late = new Set(c.late ?? [])
-            const closing = late.size > 0 && incoming.some((x) => x.kind === 'thinking' || x.kind === 'assistant')
+            const closing = late.size > 0 && incoming.some((x) => x.kind === 'thinking' || (x.kind === 'assistant' && !x.aside))
+            const alongside: string[] = []
             for (const raw of incoming) {
               // Live steps get the time they arrived, as saved ones carry theirs. One sent again
               // (a step updated in place) keeps the time it first had.
               const at = items.findIndex((x) => x.id === raw.id)
               const item = raw.ts ? raw : { ...raw, ts: items[at]?.ts ?? now }
               const before = closing && at < 0 ? items.findIndex((x) => late.has(x.id)) : -1
-              if (at >= 0) items[at] = item
+              // An answer given on the side goes right under its message, and shows wherever that does.
+              const question = item.kind === 'assistant' && item.aside && at < 0 ? items.findIndex((x) => x.id === item.aside) : -1
+              if (question >= 0) {
+                items.splice(question + 1, 0, item)
+                if (late.has(items[question].id)) alongside.push(item.id)
+              } else if (at >= 0) items[at] = item
               else if (before >= 0) items.splice(before, 0, item)
               else items.push(item)
             }
-            return { items, ...(replied ? { switchNoted: false } : {}), ...(closing ? { late: [] } : {}) }
+            return { items, ...(replied ? { switchNoted: false } : {}), ...(closing ? { late: [] } : alongside.length ? { late: [...late, ...alongside] } : {}) }
           })
           break
         case 'tool-result':

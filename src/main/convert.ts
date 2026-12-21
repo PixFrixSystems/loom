@@ -1,6 +1,7 @@
 // Turns Claude Code transcript and SDK messages into the small, display-ready items the UI renders.
 // Attached images stay in the main process (images.ts); the renderer gets thumbnails and a reference.
 
+import { dropMidTurnAsk, takeAsides, type Aside } from './aside'
 import type { ChatAuthor, ChatContext, ChatContextText, ChatItem, ImagePreview } from '@shared/types'
 import { keepImage } from './images'
 
@@ -307,7 +308,7 @@ export function userTextItem(
     const summary = tagValue(raw, 'summary') || 'A background task finished'
     return { kind: 'note', id, tone: 'info', text: firstLine(summary, 200) }
   }
-  const { rest, context, author } = takeLead(raw)
+  const { rest, context, author } = takeLead(dropMidTurnAsk(raw))
   const background = BACKGROUND_END.test(rest)
   const clean = stripTags(background ? rest.replace(BACKGROUND_END, '') : rest)
   if (!clean && !images && !context.length) return null
@@ -381,6 +382,36 @@ export function assistantItems(content: unknown, idBase: string, ts?: string): C
   return items
 }
 
+/** What was answered on the side, taken out of a saved message; `content` is null when it held nothing else. */
+function splitAsides(content: unknown): { asides: Aside[]; content: unknown } {
+  if (typeof content === 'string') {
+    const { asides, rest } = takeAsides(content)
+    return { asides, content: rest.trim() ? rest : null }
+  }
+  if (!Array.isArray(content)) return { asides: [], content }
+  const asides: Aside[] = []
+  const parts = (content as Json[]).flatMap((block) => {
+    if (block.type !== 'text') return [block]
+    const taken = takeAsides(str(block.text))
+    if (!taken.asides.length) return [block]
+    asides.push(...taken.asides)
+    return taken.rest.trim() ? [{ ...block, text: taken.rest }] : []
+  })
+  return { asides, content: parts.length ? parts : null }
+}
+
+/** Puts an aside back where it was said: after the last step from before it. */
+function placeAside(items: ChatItem[], a: Aside): void {
+  const at = Date.parse(a.asked)
+  let i = items.length
+  while (i > 0) {
+    const ts = items[i - 1].ts
+    if (ts && Date.parse(ts) <= at) break
+    i--
+  }
+  items.splice(i, 0, { kind: 'user', id: a.id, text: a.question, images: 0, ts: a.asked }, { kind: 'assistant', id: `aside:${a.id}`, text: a.answer, ts: a.answered, aside: a.id })
+}
+
 interface HistoryMessage {
   type: string
   uuid: string
@@ -431,6 +462,13 @@ export function historyToItems(messages: HistoryMessage[]): ChatItem[] {
         items.push(item)
       }
     } else if (m.type === 'user') {
+      const { asides, content } = splitAsides(msg.content)
+      if (asides.length) {
+        for (const a of asides) placeAside(items, a)
+        // Written down at the end of a turn: not a step of it, and not a message of its own.
+        if (!content) continue
+        msg.content = content
+      }
       const synthetic = !!m.origin?.kind && m.origin.kind !== 'human'
       const { item, results } = parseUserContent(msg.content, m.uuid, m.timestamp, synthetic)
       for (const r of results) {

@@ -39,6 +39,7 @@ import type {
   ChatItem,
   ChatAuthor
 } from '@shared/types'
+import { ASIDE_WAIT_MS, asideAnswer, asideNote, asideQuestion, MID_TURN_ASK, type Aside } from './aside'
 import { assistantItems, authorPart, BACKGROUND_ASK, contextParts, describeTool, historyToItems, messageModel, modelNote, parseUserContent, truncate } from './convert'
 import { fillThumbnails } from './images'
 import { LOOM_SERVER, loomTools, READ_ONLY_TOOLS } from './loomTools'
@@ -196,7 +197,7 @@ export function executableFor(settings: LoomSettings): string | undefined {
 
 /** Added to Claude Code's own instructions: the chat is a conversation, also while work is going on. */
 const TALK_WHILE_WORKING = [
-  'The person can write to you while you work, and expects an answer straight away. When a message of theirs arrives in the middle of your work, answer it first, in a sentence or two of plain text before any other tool call. Then carry on with what you were doing, unless the message changes it.',
+  'The person can write to you while you work, and expects an answer straight away. When a message of theirs arrives in the middle of your work, reply to it first, in a sentence or two of text: thoughts and command output do not reach them. If the reply needs a look at something, do that in a quick call of its own. Then carry on with what you were doing, unless the message changes it.',
   'So that you can read such a message at once, the app moves the command or agent you were waiting on to the background. It was not stopped or refused: it keeps running, and you are told when it ends. Do not start it again, and do not rely on its result until you have it.',
   'When a command is likely to take long and you have other work to do meanwhile, start it in the background yourself.'
 ].join('\n')
@@ -503,6 +504,14 @@ class ChatSession {
    * the one after when a reply was already on its way. 0 when nothing of yours is waiting.
    */
   private unread = 0
+  /** When the turn began, and its latest steps by the id of their tool call, for "how is it going?" */
+  private turnStart = Date.now()
+  private steps = new Map<string, string>()
+  /** Messages being answered on the side right now, in the order they were sent */
+  private asking = new Map<string, AbortController>()
+  private askingLine: Promise<void> = Promise.resolve()
+  /** Answered on the side and not in the conversation yet: they go in when the turn ends */
+  private asides: Aside[] = []
   /** The mode Claude Code says it is in, which can differ from the one picked (a plan it started itself) */
   private mode: PermissionMode | undefined
   private stderrTail = ''
@@ -738,6 +747,7 @@ class ChatSession {
     // reports back, for example. Its first reply marks the chat as working again.
     if (!this.busy && (m.type === 'assistant' || m.type === 'stream_event') && !m.parent_tool_use_id) {
       this.mark = Date.now()
+      this.beginTurn()
       this.setStatus('running')
     }
     switch (m.type) {
@@ -784,6 +794,8 @@ class ChatSession {
           if (it.kind === 'tool') {
             it.startedAt = now
             this.toolStarts.set(it.id, now)
+            this.steps.set(it.id, `${it.name} ${it.summary}`.trim().slice(0, 200))
+            if (this.steps.size > 12) this.steps.delete(this.steps.keys().next().value!)
             this.backgroundTurnTools?.add(it.id)
           }
         }
@@ -833,6 +845,7 @@ class ChatSession {
         this.emit({ type: 'turn-done', costUsd: m.total_cost_usd, durationMs: m.duration_ms, error, stopped })
         void this.refreshContext()
         this.setStatus('idle')
+        this.keepAsides()
         this.onTurnDone(this.tabId, error)
         return
       }
@@ -1135,15 +1148,33 @@ class ChatSession {
       ...contextParts(context).map((part) => ({ type: 'text' as const, text: part })),
       ...(text ? [{ type: 'text' as const, text }] : [])
     ]
-    this.mark = Date.now()
     const uuid = id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id) ? (id as SDKUserMessage['uuid']) : undefined
-    const midTurn = this.status === 'running'
-    this.queue!.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null, uuid })
-    if (!midTurn) this.requestOut = true
-    // A slash command waits for the end of the turn in any case, so nothing makes way for it.
-    else if (!said.startsWith('/')) {
-      this.unread = this.requestOut ? 2 : 1
-      this.makeWay()
+    const deliver = (): void => {
+      if (!this.queue) {
+        // Claude Code ended while the message was being looked at: back into the message box.
+        if (uuid) this.emit({ type: 'unsent', ids: [uuid] })
+        return
+      }
+      this.mark = Date.now()
+      const midTurn = this.status === 'running'
+      // A slash command waits for the end of the turn in any case, so nothing makes way for it.
+      const steers = midTurn && !said.startsWith('/')
+      const parts = [
+        // What was answered on the side since goes along, so the message is read with it in mind.
+        ...(this.asides.length && !said.startsWith('/') ? [{ type: 'text' as const, text: asideNote(this.asides) }] : []),
+        ...content,
+        ...(steers && !background ? [{ type: 'text' as const, text: MID_TURN_ASK }] : [])
+      ]
+      if (parts[0] !== content[0]) this.asides = []
+      this.queue.push({ type: 'user', message: { role: 'user', content: parts }, parent_tool_use_id: null, uuid })
+      if (steers) {
+        this.unread = this.requestOut ? 2 : 1
+        this.makeWay()
+      } else if (!midTurn) {
+        this.beginTurn()
+        this.requestOut = true
+      }
+      this.setStatus('running')
     }
     // The window that sent it shows the message itself; a team following the chat is told here.
     if (this.sessionId && uuid) {
@@ -1154,7 +1185,60 @@ class ChatSession {
         items: [{ kind: 'user', id: uuid, text: said, images: images.length, ts, ...(background ? { background: true } : {}), ...(brought.length ? { context: brought } : {}), ...(author ? { author } : {}) }]
       })
     }
-    this.setStatus('running')
+    // Plain words sent while Claude works may be a question of their own, answered without a wait.
+    if (uuid && this.status === 'running' && said.trim() && !said.startsWith('/') && !background && !images.length && !context.length) this.askAside(uuid, said, deliver)
+    // Behind a message still being looked at, so the two keep their order.
+    else if (this.asking.size) this.askingLine = this.askingLine.then(deliver)
+    else deliver()
+  }
+
+  private beginTurn(): void {
+    this.turnStart = Date.now()
+    this.steps.clear()
+  }
+
+  /**
+   * Asks Claude Code to answer on the side, from the conversation as it stands, while the turn goes
+   * on. A message that is for the work, or that the side can't take, is delivered to the turn.
+   */
+  private askAside(id: string, question: string, deliver: () => void): void {
+    const asked = new Date().toISOString()
+    const abort = new AbortController()
+    this.asking.set(id, abort)
+    const answer = this.sideAnswer(question, abort.signal)
+    this.askingLine = this.askingLine.then(async () => {
+      const said = await answer
+      // Taken back by Stop, or the chat was closed, while it was being looked at.
+      if (!this.asking.delete(id) || this.closed) return
+      if (!said) return deliver()
+      const answered = new Date().toISOString()
+      this.asides.push({ id, asked, answered, question, answer: said })
+      this.emit({ type: 'items', items: [{ kind: 'assistant', id: `aside:${id}`, text: said, ts: answered, aside: id }] })
+      if (!this.busy) this.keepAsides()
+    })
+  }
+
+  private async sideAnswer(question: string, signal: AbortSignal): Promise<string | null> {
+    // The SDK has it, though its published type leaves it out. An older Claude Code refuses it.
+    const q = this.q as unknown as { askSideQuestion?: (question: string, o: { signal: AbortSignal }) => Promise<{ response?: string; synthetic?: boolean; unfinished?: boolean } | null> } | null
+    if (!q?.askSideQuestion) return null
+    const steps = [...this.steps].map(([id, text]) => ({ text, running: this.toolStarts.has(id) }))
+    try {
+      const r = await q.askSideQuestion(asideQuestion(question, { since: Date.now() - this.turnStart, steps, writing: this.partial, before: this.asides.slice(-5) }), {
+        signal: AbortSignal.any([signal, AbortSignal.timeout(ASIDE_WAIT_MS)])
+      })
+      return r && !r.synthetic && !r.unfinished ? asideAnswer(r.response) : null
+    } catch {
+      return null
+    }
+  }
+
+  /** Writes what was answered on the side into the conversation, without starting a turn for it. */
+  private keepAsides(): void {
+    if (!this.asides.length || !this.queue) return
+    const text = asideNote(this.asides)
+    this.asides = []
+    this.queue.push({ type: 'user', message: { role: 'user', content: [{ type: 'text', text }] }, parent_tool_use_id: null, shouldQuery: false })
   }
 
   /**
@@ -1164,6 +1248,11 @@ class ChatSession {
   async interrupt(): Promise<void> {
     if (this.busy) this.stopRequested = true
     this.rejectPending('Stopped by the user.')
+    // Messages still being looked at on the side go back into the message box too.
+    const looking = [...this.asking.keys()]
+    for (const abort of this.asking.values()) abort.abort()
+    this.asking.clear()
+    if (looking.length) this.emit({ type: 'unsent', ids: looking })
     const q = this.q
     if (!q) return
     try {

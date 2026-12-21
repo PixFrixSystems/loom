@@ -424,7 +424,8 @@ export type ChatItem =
       context?: ChatContext[]
       author?: ChatAuthor
     }
-  | { kind: 'assistant'; id: string; text: string; ts?: string }
+  /** `aside`: the id of the message it answers, when it was answered on the side while Claude worked */
+  | { kind: 'assistant'; id: string; text: string; ts?: string; aside?: string }
   /** ms: how long Claude thought, when known */
   | { kind: 'thinking'; id: string; text: string; ms?: number; ts?: string }
   | {
